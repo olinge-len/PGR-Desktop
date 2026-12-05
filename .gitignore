@@ -1,0 +1,59 @@
+# Unity generated / transient
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Bb]uild/
+[Bb]uilds/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+[Mm]emoryCaptures/
+[Rr]ecordings/
+*.csproj
+*.sln
+*.suo
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+.vs/
+.idea/
+.vscode/
+
+# Build artifacts
+artifacts/
+*.apk
+*.aab
+*.unitypackage
+crashlytics-build.properties
+sysinfo.txt
+
+# Private / proprietary assets and local conversion work (never commit)
+Assets/Content/Private/
+Assets/Content/Private.meta
+tools/PGRDesktop/work/
+tools/PGRDesktop/notes/
+tools/PGRDesktop/axix_tool/
+tools/PGRDesktop/paths.local.json
+tools/PGRDesktop/**/__pycache__/
+tools/PGRDesktop/**/*.pyc
+
+# Secrets / local machine data
+*.key
+*.secret
+secrets/
+.env
+
+# 本地第三方包（不入库）
+tools/vendor/
+
+# 本地设计与改进记录
+.superpowers/
+.learnings/
+
+# Local diagnostics
+*.log

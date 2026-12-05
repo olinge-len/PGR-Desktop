@@ -1,0 +1,75 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="PGR_Desktop Community 先行版" Manufacturer="$(ReleaseAuthor)" Version="$(ReleaseVersion)"
+           UpgradeCode="DCFD129D-E1FB-4B5E-8DB9-D69C77F484D2" Scope="perUser" Language="2052">
+    <MajorUpgrade DowngradeErrorMessage="此电脑已安装更新版本的 PGR Desktop Community。" Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Icon Id="DesktopIcon.ico" SourceFile="$(IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="DesktopIcon.ico" />
+
+    <Property Id="REINSTALLMODE" Value="amus" />
+    <Property Id="PGR_PREVIOUS_DIR">
+      <RegistrySearch Id="PreviousInstallDir" Root="HKCU" Key="Software\olinge\PGR Desktop Community" Name="InstallDir" Type="raw" />
+    </Property>
+    <Property Id="PGR_D_APPS">
+      <DirectorySearch Id="DAppsDirectory" Path="D:\Apps" Depth="0" />
+    </Property>
+    <SetProperty Id="INSTALLFOLDER" Action="UsePreviousInstallDir" Value="[PGR_PREVIOUS_DIR]"
+                 Before="CostFinalize" Sequence="both" Condition="PGR_PREVIOUS_DIR AND NOT INSTALLFOLDER" />
+    <SetProperty Id="INSTALLFOLDER" Action="UseDDriveInstallDir" Value="D:\Apps\PGR Desktop Community\Current"
+                 Before="CostFinalize" Sequence="both" Condition="PGR_D_APPS AND NOT PGR_PREVIOUS_DIR AND NOT INSTALLFOLDER" />
+
+    <Binary Id="DesktopStartupCleanup" SourceFile="$(ReleaseSource)\RemoveDesktopStartup.js" />
+    <CustomAction Id="RemoveDesktopStartup" BinaryRef="DesktopStartupCleanup" JScriptCall="RemoveDesktopStartup"
+                  Return="ignore" Execute="immediate" />
+    <InstallExecuteSequence>
+      <Custom Action="RemoveDesktopStartup" After="InstallFinalize" Condition='REMOVE = "ALL" AND NOT UPGRADINGPRODUCTCODE' />
+    </InstallExecuteSequence>
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserProgramsInstall" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="PGR Desktop Community" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenuEntry" Guid="1ED46C95-04CE-4D58-B97F-5DCDE403E0BE">
+        <Shortcut Id="DesktopLauncher" Name="PGR Desktop Community" Target="[INSTALLFOLDER]PGRDesktop.exe" WorkingDirectory="INSTALLFOLDER" Icon="DesktopIcon.ico" IconIndex="0" />
+        <RegistryValue Root="HKCU" Key="Software\olinge\PGR Desktop Community" Name="InstallDir" Value="[INSTALLFOLDER]" Type="string" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Directory Id="OpenSourceNoticesFolder" Name="Licenses">
+        <Component Id="PgrDesktopLicense" Guid="*">
+          <File Source="$(ReleaseSource)\..\..\..\LICENSE" Name="PGR-Desktop-MIT.txt" KeyPath="yes" />
+        </Component>
+        <Component Id="ThirdPartyNotices" Guid="*">
+          <File Source="$(ReleaseSource)\..\..\..\docs\third-party-notices.md" Name="third-party-notices.md" KeyPath="yes" />
+        </Component>
+        <Component Id="LilToonLicense" Guid="*">
+          <File Source="$(ReleaseSource)\..\..\..\Assets\lilToon\LICENSE" Name="lilToon-MIT.txt" KeyPath="yes" />
+        </Component>
+        <Component Id="VrcLightVolumesLicense" Guid="*">
+          <File Source="$(ReleaseSource)\..\..\..\Assets\lilToon\Shader\Includes\VRC Light Volumes\license.txt" Name="VRC-Light-Volumes-MIT.txt" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </DirectoryRef>
+    <ComponentGroup Id="PlayerFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(BuildDirectory)\**" />
+    </ComponentGroup>
+    <Feature Id="Desktop" Title="PGR Desktop Community" Level="1">
+      <ComponentGroupRef Id="PlayerFiles" />
+      <ComponentRef Id="StartMenuEntry" />
+      <ComponentRef Id="PgrDesktopLicense" />
+      <ComponentRef Id="ThirdPartyNotices" />
+      <ComponentRef Id="LilToonLicense" />
+      <ComponentRef Id="VrcLightVolumesLicense" />
+    </Feature>
+
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <UI>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" Order="100" Condition="NOT Installed" />
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="100" />
+    </UI>
+  </Package>
+</Wix>

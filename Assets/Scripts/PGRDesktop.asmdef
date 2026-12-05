@@ -1,0 +1,26 @@
+﻿{
+    "name":  "PGRDesktop",
+    "rootNamespace":  "PGRDesktop",
+    "references":  [
+                       "Unity.Postprocessing.Runtime"
+                   ],
+    "includePlatforms":  [
+
+                         ],
+    "excludePlatforms":  [
+
+                         ],
+    "allowUnsafeCode":  false,
+    "overrideReferences":  false,
+    "precompiledReferences":  [
+
+                              ],
+    "autoReferenced":  true,
+    "defineConstraints":  [
+
+                          ],
+    "versionDefines":  [
+
+                       ],
+    "noEngineReferences":  false
+}

@@ -1,0 +1,226 @@
+diff --git a/minidock.c b/minidock.c
+index b540134..a1c27a0 100644
+--- a/minidock.c
++++ b/minidock.c
+@@ -354,6 +354,12 @@ static int nItems;
+ static BOOL IsBrk(const Item *it) { return it->type == T_SEP && it->appmode == BARBRK; }
+ static float Asp(const Item *it) { return (it->type == T_GROUP && (it->appmode & 2)) ? 2.f : 1.f; }   /* wide groups take two icon slots */
+ static HINSTANCE g_inst;
++static HANDLE g_pgrParent;
++static DWORD g_pgrPid;
++static WCHAR g_pgrProfile[MAX_PATH];
++#define PGR_PARENT_TIMER 91
++#define WM_PGR_SETTINGS (WM_APP + 0x350)
++#define WM_PGR_QUIT (WM_APP + 0x351)
+ static HWND g_hwnd, g_hset;
+ static BOOL g_lpHideDock;   /* the big launchpad is open and "show dock" is off: nothing may bring the dock back */
+ static void DockShow(void) { if (g_hwnd && !g_lpHideDock) ShowWindow(g_hwnd, SW_SHOWNA); }
+@@ -755,6 +761,15 @@ static void EnsureIni(void) {
+ static void InitPaths(void) {
+     GetModuleFileNameW(NULL, g_exe, MAX_PATH);
+     WCHAR exeDir[MAX_PATH], ap[MAX_PATH], local[MAX_PATH];
++    if (g_pgrParent) {
++        lstrcpyW(g_dir, g_pgrProfile);
++        CreateDirectoryW(g_dir, NULL);
++        PathCombineW(g_ini, g_dir, L"MiniDock.ini");
++        EnsureIni();
++        PathCombineW(g_iconDir, g_dir, L"icons");
++        CreateDirectoryW(g_iconDir, NULL);
++        return;
++    }
+     lstrcpyW(exeDir, g_exe);
+     PathRemoveFileSpecW(exeDir);
+     SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, ap);
+@@ -989,6 +1004,7 @@ static void ScheduleSave(void) { if (g_hwnd) SetTimer(g_hwnd, T_SAVE, 700, NULL)
+ 
+ #define RUNKEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+ static BOOL GetAutostart(void) {
++    if (g_pgrParent) return FALSE;
+     HKEY k; BOOL r = FALSE;
+     if (RegOpenKeyExW(HKEY_CURRENT_USER, RUNKEY, 0, KEY_READ, &k) == ERROR_SUCCESS) {
+         r = RegQueryValueExW(k, L"MiniDock", NULL, NULL, NULL, NULL) == ERROR_SUCCESS;
+@@ -997,6 +1013,7 @@ static BOOL GetAutostart(void) {
+     return r;
+ }
+ static void SetAutostart(BOOL on) {
++    if (g_pgrParent) return;
+     HKEY k;
+     if (RegCreateKeyExW(HKEY_CURRENT_USER, RUNKEY, 0, NULL, 0, KEY_WRITE, NULL, &k, NULL) != ERROR_SUCCESS) return;
+     if (on) {
+@@ -4606,6 +4623,11 @@ static int FullscreenKind(void) {
+     if (gLpOpen) return 0;
+     HWND f = GetForegroundWindow();
+     if (!f || f == g_hwnd || f == g_hset || f == g_lpWnd || f == g_sb || f == GetDesktopWindow() || f == GetShellWindow()) return 0;
++    if (g_pgrParent) {
++        DWORD pid = 0;
++        GetWindowThreadProcessId(f, &pid);
++        if (pid == g_pgrPid) return 0;
++    }
+     if (!IsWindowVisible(f) || IsIconic(f) || GetAncestor(f, GA_ROOT) != f) return 0;
+     WCHAR cls[64];
+     GetClassNameW(f, cls, 64);
+@@ -19260,7 +19282,7 @@ static DWORD g_guardPid;
+ static HANDLE g_quitEvt;
+ 
+ static void SpawnGuardian(void) {
+-    if (!cfg.guardian || g_guardPid) return;
++    if (g_pgrParent || !cfg.guardian || g_guardPid) return;
+     WCHAR cmd[MAX_PATH + 64];
+     wsprintfW(cmd, L"\"%s\" --guard %lu", g_exe, GetCurrentProcessId());
+     STARTUPINFOW si;
+@@ -19493,7 +19515,7 @@ static int AddCommon(CmItem *m, int n, BOOL fromTray) {
+         if (e == 5 && added > 0 && k == MN_N - 1) n = CmAdd(m, n, 0, L"", CM_SEP);   /* classic look: separator above a trailing Exit */
+         switch (e) {
+         case 0: n = CmAdd(m, n, IDM_NOTES, g_mnName[0], cfg.notes ? CM_CHECK : 0); break;
+-        case 1: n = CmAdd(m, n, IDM_AUTOSTART, g_mnName[1], GetAutostart() ? CM_CHECK : 0); break;
++        case 1: if (!g_pgrParent) n = CmAdd(m, n, IDM_AUTOSTART, g_mnName[1], GetAutostart() ? CM_CHECK : 0); break;
+         case 2: n = CmAdd(m, n, IDM_MULTIMODE, cfg.multiMode ? L"窗口独立显示" : L"窗口合并显示", cfg.multiMode ? CM_CHECK : 0); break;
+         case 3: n = CmAdd(m, n, IDM_TASKMGR, g_mnName[3], 0); break;
+         case 4: n = CmAdd(m, n, IDM_SETTINGS, g_mnName[4], 0); break;
+@@ -19989,12 +20011,12 @@ static void BuildRows(void) {
+ 
+     P = 0;   /* ---- 通用 ---- */
+     RHdr(P, L"启动");
+-    RTogA(P, L"开机自启动", A_AUTOSTART, NULL);
++    if (!g_pgrParent) RTogA(P, L"开机自启动", A_AUTOSTART, NULL);
+     RTog(P, L"锁定 Dock 布局", &cfg.lock, L"防止误拖动、误移除图标");
+     RTog(P, L"显示未固定的运行中应用", &cfg.showRunning, L"在分割线之后显示正在运行的应用，可拖入固定"); Perf(2);
+     RTog(P, L"全局快捷键", &cfg.hotkey, L"随时显示 / 隐藏 Dock，快捷键可以自定义");
+     { WCHAR hk[96], lbl[128]; HkText(hk, 96); wsprintfW(lbl, L"修改快捷键（当前：%s）", hk); static WCHAR hkl[160]; lstrcpyW(hkl, lbl); RBtn(P, hkl, A_HKEDIT); }
+-    RTog(P, L"防止被清理工具关闭", &cfg.guardian, L"启动一个极小的守护进程（约 1 MB），被结束后自动重新打开"); Perf(1);
++    if (!g_pgrParent) { RTog(P, L"防止被清理工具关闭", &cfg.guardian, L"启动一个极小的守护进程（约 1 MB），被结束后自动重新打开"); Perf(1); }
+     RTog(P, L"隐藏系统托盘图标", &cfg.trayHide, L"打开后右下角通知区域也不再显示 MiniDock 图标（仍可用快捷键或右键 Dock 打开设置）");
+     RHdr(P, L"网页应用");
+     RTog(P, L"网页默认以应用窗口打开", &cfg.webApp, L"使用 Edge / Chrome 的独立窗口模式，不再显示为浏览器标签页");
+@@ -20588,7 +20610,7 @@ static void BuildRows(void) {
+     RTog(P, L"运行中应用扫描", &cfg.showRunning, L"定时枚举窗口"); Perf(2);
+     RTog(P, L"运行中指示", &cfg.dots, L"图标下方的小圆点 / 横条，依赖窗口扫描"); Perf(1);
+     RTog(P, L"多窗口独立显示", &cfg.multiMode, L"Office 文档 / 资源管理器窗口各占一个图标，并定时截取缩略图"); Perf(2);
+-    RTog(P, L"守护进程", &cfg.guardian, L"额外的守护进程"); Perf(1);
++    if (!g_pgrParent) { RTog(P, L"守护进程", &cfg.guardian, L"额外的守护进程"); Perf(1); }
+     RTog(P, L"在所有显示器同步显示 Dock", &cfg.mirrorAll, L"每块屏幕一条镜像窗口，占用随屏幕数增加"); Perf(2);
+     RTog(P, L"跟随鼠标所在显示器", &cfg.monFollow, L"定时读取鼠标位置并移动 Dock"); Perf(1);
+     RTxt(P, L"多显示器“同时显示”会为每块屏幕各维护一条镜像窗口，占用随屏幕数量增加；只在一屏使用时可切换为“显示在单块显示器”降低占用。", 44);
+@@ -21696,6 +21718,10 @@ static void RemapIconPaths(const WCHAR *oldDir, const WCHAR *newDir) {
+ }
+ 
+ static void MoveDataDir(HWND h, const WCHAR *newDir) {
++    if (g_pgrParent) {
++        MessageBoxW(h, L"此版本的配置随 PGR Desktop 用户数据保存。", L"MiniDock", MB_OK | MB_ICONINFORMATION);
++        return;
++    }
+     if (!lstrcmpiW(newDir, g_dir)) return;
+     SaveNow();
+     WCHAR oldIcons[MAX_PATH], newIcons[MAX_PATH], t1[MAX_PATH], t2[MAX_PATH];
+@@ -23702,6 +23728,10 @@ static BOOL UpdDialog(void) {
+ static void StartSelfUpdate(void);
+ static void UpdateWindowFlow(void) { if (UpdDialog()) StartSelfUpdate(); SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1); }
+ static void StartSelfUpdate(void) {
++    if (g_pgrParent) {
++        MessageBoxW(g_hset, L"此版本随 PGR Desktop 更新。", L"MiniDock", MB_OK | MB_ICONINFORMATION);
++        return;
++    }
+     if (g_dlBusy || g_updBusy) return;
+     if (!g_updNew) { StartUpdateCheck(FALSE); return; }   /* nothing known yet: check first */
+     if (!g_updAsset[0]) { ShellExecuteW(NULL, L"open", g_updUrl[0] ? g_updUrl : GH_REPO L"/releases", NULL, NULL, SW_SHOWNORMAL); return; }
+@@ -24239,6 +24269,13 @@ static void OnHoverTimer(HWND h) {
+ static int pressW = -1;
+ static DWORD pressKey;          /* identity of the icon that was pressed: a scan must never re-target a click */
+ static WCHAR pressName[128];
++static void StopPgrDock(HWND dock) {
++    DestroyWindow(dock); /* runs the normal save and shell state restoration */
++    CloseHandle(g_pgrParent);
++    /* A native settings dialog can own a nested message loop and consume WM_QUIT. */
++    ExitProcess(0);
++}
++
+ static LRESULT CALLBACK DockProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+     if (g_shellMsg && m == g_shellMsg) {   /* shell hook: taskbar flashes -> notification widget / red dots */
+         if (w == 0x8006) NotifyAdd((HWND)l);                                  /* HSHELL_FLASH */
+@@ -24255,6 +24292,12 @@ static LRESULT CALLBACK DockProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+         }
+         return TRUE;
+     }
++    case WM_PGR_SETTINGS:
++        if (g_pgrParent && w == g_pgrPid) ShowSettings(0);
++        return 0;
++    case WM_PGR_QUIT:
++        if (g_pgrParent && w == g_pgrPid) StopPgrDock(h);
++        return 0;
+     case WM_APP_UPDEXIT: DestroyWindow(h); return 0;
+     case WM_APP_UPDDONE: TrayBalloon(L"MiniDock 已更新", L"已更新到 " APPVER L"，你的设置已保留。"); return 0;
+     case WM_APP_UPD:
+@@ -24476,6 +24519,10 @@ static LRESULT CALLBACK DockProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+         return 0;
+     }
+     case WM_TIMER:
++        if (w == PGR_PARENT_TIMER && g_pgrParent) {
++            if (WaitForSingleObject(g_pgrParent, 0) == WAIT_OBJECT_0) StopPgrDock(h);
++            return 0;
++        }
+         if (w == T_UPD) {
+             KillTimer(h, T_UPD);
+             FILETIME ft;
+@@ -24783,6 +24830,17 @@ static LRESULT CALLBACK DockProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+ /* ======================= entry ======================= */
+ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show) {
+     g_inst = hi;
++    int argCount = 0;
++    WCHAR **args = CommandLineToArgvW(GetCommandLineW(), &argCount);
++    if (args && argCount > 1 && !lstrcmpW(args[1], L"--pgr")) {
++        if (argCount == 4 && lstrlenW(args[3]) < MAX_PATH - 32) {
++            g_pgrPid = (DWORD)wcstoul(args[2], NULL, 10);
++            g_pgrParent = OpenProcess(SYNCHRONIZE, FALSE, g_pgrPid);
++            lstrcpyW(g_pgrProfile, args[3]);
++        }
++        if (!g_pgrParent || !g_pgrProfile[0]) { LocalFree(args); return 2; }
++    }
++    if (args) LocalFree(args);
+     {   /* under memory pressure the system takes this program's cached pages first (a dock is rarely the thing being worked in) */
+         typedef BOOL (WINAPI *SetProcInfo)(HANDLE, int, LPVOID, DWORD);
+         HMODULE k = GetModuleHandleW(L"kernel32.dll");
+@@ -24816,16 +24874,16 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show) {
+             else lstrcpynW(pinArg, pp, MAX_PATH);
+         }
+     }
+-    HANDLE mtx = CreateMutexW(NULL, TRUE, L"Local\\MiniDock_Wangcy_Singleton");
++    HANDLE mtx = CreateMutexW(NULL, TRUE, g_pgrParent ? L"Local\\PGRDesktop_MiniDock" : L"Local\\MiniDock_Wangcy_Singleton");
+     if (GetLastError() == ERROR_ALREADY_EXISTS) {
+-        HWND ex = FindWindowW(CLS_DOCK, NULL);
++        HWND ex = g_pgrParent ? NULL : FindWindowW(CLS_DOCK, NULL);
+         if (ex && pinArg[0]) {
+             COPYDATASTRUCT cd = { 0x4D44, (DWORD)((lstrlenW(pinArg) + 1) * sizeof(WCHAR)), pinArg };
+             SendMessageTimeoutW(ex, WM_COPYDATA, 0, (LPARAM)&cd, SMTO_ABORTIFHUNG, 3000, NULL);
+         } else if (ex) PostMessageW(ex, WM_APP_SUMMON, 0, 0);   /* already running: bring the dock out, do not open settings */
+         return 0;
+     }
+-    g_quitEvt = CreateEventW(NULL, TRUE, FALSE, L"Local\\MiniDock_Wangcy_Quit");
++    if (!g_pgrParent) g_quitEvt = CreateEventW(NULL, TRUE, FALSE, L"Local\\MiniDock_Wangcy_Quit");
+     if (g_quitEvt) ResetEvent(g_quitEvt);
+     HDC sdc = GetDC(NULL);
+     g_dpi = GetDeviceCaps(sdc, LOGPIXELSX);
+@@ -24962,7 +25020,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show) {
+         if (g_justUpdated) PostMessageW(g_hwnd, WM_APP_UPDDONE, 0, 0);
+         if (g_justUpdated || GetFileAttributesW(oldf) != INVALID_FILE_ATTRIBUTES) { HANDLE ct = CreateThread(NULL, 0, UpdCleanThread, NULL, 0, NULL); if (ct) CloseHandle(ct); }
+     }
+-    if (cfg.updChk) {   /* silent update check, at most once a day */
++    if (!g_pgrParent && cfg.updChk) {   /* silent update check, at most once a day */
+         FILETIME ft;
+         GetSystemTimeAsFileTime(&ft);
+         int today = (int)(((((ULONGLONG)ft.dwHighDateTime << 32) | ft.dwLowDateTime)) / 864000000000ULL);
+@@ -24989,6 +25047,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show) {
+     if (!EcoActive()) SetTimer(g_hwnd, T_FROST, (UINT)(cfg.frostHold < 1 ? 1 : cfg.frostHold > 10 ? 10 : cfg.frostHold) * 1000, NULL);   /* user-adjustable backdrop refresh interval */
+     SetTimer(g_hwnd, T_SB, cfg.statusBar ? 250 : 1000, NULL);       /* poll the foreground IME state, including Shift conversion toggles */
+ 
++    if (g_pgrParent) SetTimer(g_hwnd, PGR_PARENT_TIMER, 500, NULL);
+     MSG msg;
+     while (GetMessageW(&msg, NULL, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+     if (g_hwnd) WTSUnRegisterSessionNotification(g_hwnd);
+@@ -24996,6 +25055,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show) {
+     FreeSurface();
+     GdiplusShutdown(g_gdipTok);
+     OleUninitialize();
++    if (g_pgrParent) CloseHandle(g_pgrParent);
+     if (mtx) CloseHandle(mtx);
+     return 0;
+ }

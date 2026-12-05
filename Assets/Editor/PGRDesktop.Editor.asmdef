@@ -1,0 +1,28 @@
+﻿{
+    "name":  "PGRDesktop.Editor",
+    "rootNamespace":  "PGRDesktop.Editor",
+    "references":  [
+                       "PGRDesktop",
+                       "Unity.Postprocessing.Runtime",
+                       "Unity.Postprocessing.Editor"
+                   ],
+    "includePlatforms":  [
+                             "Editor"
+                         ],
+    "excludePlatforms":  [
+
+                         ],
+    "allowUnsafeCode":  false,
+    "overrideReferences":  false,
+    "precompiledReferences":  [
+
+                              ],
+    "autoReferenced":  true,
+    "defineConstraints":  [
+
+                          ],
+    "versionDefines":  [
+
+                       ],
+    "noEngineReferences":  false
+}

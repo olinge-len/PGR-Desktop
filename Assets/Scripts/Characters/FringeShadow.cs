@@ -11,10 +11,15 @@ namespace PGRDesktop.Characters
         private static readonly int Projection = Shader.PropertyToID("_PGRFringeProjection");
         private static readonly int Depth = Shader.PropertyToID("_PGRFringeDepth");
         private static readonly int Strength = Shader.PropertyToID("_PGRFringeStrength");
+        private static readonly int Contact = Shader.PropertyToID("_PGRFringeContact");
+        private static readonly int Tint = Shader.PropertyToID("_PGRFringeTint");
         private Transform head;
         [SerializeField] private SkinnedMeshRenderer fringe;
+        [SerializeField, Range(0f, 1f)] private float strength = 0.16f;
         private SkinnedMeshRenderer face;
-        private Transform keyLight, frontLight;
+        private FaceLightingBasis lightingBasis;
+        [SerializeField] private Vector4 contact = new Vector4(0.005f, 0.025f, 0.11f, 0.26f);
+        [SerializeField] private Vector4 tint = new Vector4(0.65f, 0.88f, 0.82f, 0f);
         private RenderTexture depth;
         private Material caster;
         private MaterialPropertyBlock properties;
@@ -23,16 +28,32 @@ namespace PGRDesktop.Characters
 
         public void Configure(SkinnedMeshRenderer hair) => fringe = hair;
 
+        internal static void Attach(Transform root, float opacity, Vector4 contactRange, Vector4 shadowTint)
+        {
+            var face = root.GetComponentInChildren<FaceLightingBasis>();
+            if (face == null || face.transform.parent == null)
+                return;
+            if (!face.TryGetComponent<FringeShadow>(out var shadow))
+                shadow = face.gameObject.AddComponent<FringeShadow>();
+            shadow.strength = opacity;
+            shadow.contact = contactRange;
+            shadow.tint = shadowTint;
+        }
+
         private void OnEnable()
         {
             face = GetComponent<SkinnedMeshRenderer>();
-            var sibling = transform.parent.Find("R6LuxiyaMd010011Hair01") ??
-                          transform.parent.Find("R6LuxiyaMd019271Hair01");
-            if (fringe == null && sibling != null)
-                fringe = sibling.GetComponent<SkinnedMeshRenderer>();
+            if (face == null || transform.parent == null)
+                return;
+            if (fringe == null)
+            {
+                fringe = System.Array.Find(transform.parent.GetComponentsInChildren<SkinnedMeshRenderer>(true),
+                    part => part.transform.parent == transform.parent &&
+                            (part.name.EndsWith("Hair01", System.StringComparison.Ordinal) ||
+                             part.name.EndsWith("Hair", System.StringComparison.Ordinal)));
+            }
             head = System.Array.Find(face.bones, bone => bone != null && bone.name == "Bip001Head");
-            keyLight = GameObject.Find("Directional Light-Day")?.transform;
-            frontLight = GameObject.Find("Directional Light-Front")?.transform;
+            lightingBasis = GetComponent<FaceLightingBasis>();
             var shader = Resources.Load<Shader>("PGRFringeDepth");
             if (head == null || fringe == null || shader == null || !SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RHalf))
                 return;
@@ -40,7 +61,7 @@ namespace PGRDesktop.Characters
             caster = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
             depth = new RenderTexture(Resolution, Resolution, 0, RenderTextureFormat.RHalf, RenderTextureReadWrite.Linear)
             {
-                name = "Pyroath fringe depth", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Point
+                name = "Lobby fringe depth", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Point
             };
             if (!depth.Create())
             {
@@ -48,7 +69,7 @@ namespace PGRDesktop.Characters
                 return;
             }
             properties = new MaterialPropertyBlock();
-            commands = new CommandBuffer { name = "Pyroath fringe depth" };
+            commands = new CommandBuffer { name = "Lobby fringe depth" };
             renderedFrame = -1;
             Camera.onPreCull += Draw;
         }
@@ -59,9 +80,10 @@ namespace PGRDesktop.Characters
                 return;
 
             renderedFrame = Time.frameCount;
-            var direction = keyLight != null ? keyLight.forward : new Vector3(-0.25f, -0.55f, -0.8f);
-            if (frontLight != null) direction = Vector3.Slerp(direction, frontLight.forward, 0.65f);
-            var basis = Matrix4x4.TRS(head.position, Quaternion.LookRotation(direction), Vector3.one).inverse;
+            var rotation = lightingBasis != null && lightingBasis.TryGetFringeBasis(out var direction, out var up)
+                ? Quaternion.LookRotation(direction, up)
+                : Quaternion.LookRotation(-camera.transform.forward, camera.transform.up);
+            var basis = Matrix4x4.TRS(head.position, rotation, Vector3.one).inverse;
             var projection = Matrix4x4.Translate(Vector3.one * 0.5f) * Matrix4x4.Scale(Vector3.one * 2.5f) * basis;
             caster.SetMatrix(Projection, projection);
             var previous = RenderTexture.active;
@@ -74,7 +96,9 @@ namespace PGRDesktop.Characters
             face.GetPropertyBlock(properties);
             properties.SetMatrix(Projection, projection);
             properties.SetTexture(Depth, depth);
-            properties.SetFloat(Strength, 0.34f);
+            properties.SetFloat(Strength, strength);
+            properties.SetVector(Contact, contact);
+            properties.SetVector(Tint, tint);
             face.SetPropertyBlock(properties);
         }
 

@@ -31,7 +31,7 @@ namespace PGRDesktop.Editor
             EnsureFolder(RadianceFolder + "/Materials");
             EnsureFolder(RadianceFolder + "/Effects");
             var materials = data.materials.ToDictionary(item => item.id, BuildRadianceMaterial);
-            var effects = data.effects.ToDictionary(effect => effect.label, BuildRadianceEffect);
+            var effects = data.effects.ToDictionary(effect => effect.label, effect => BuildPyroathEffect(effect, RadianceFolder));
             var root = CreateShimmerModel(data.character, materials, RadianceFolder);
             try
             {
@@ -39,7 +39,6 @@ namespace PGRDesktop.Editor
                 var face = root.transform.Find("R6LuxiyaMd010011Face");
                 var hair = root.transform.Find(RadianceModel + "Hair01");
                 face.gameObject.AddComponent<FaceLightingBasis>().Configure(head, root.transform);
-                face.gameObject.AddComponent<FringeShadow>().Configure(hair.GetComponent<SkinnedMeshRenderer>());
                 ConfigureShimmerFringe(root, head, data.fringe, RadianceFolder, hair.name);
 
                 var animator = root.AddComponent<Animator>();
@@ -147,11 +146,49 @@ namespace PGRDesktop.Editor
             if (part == "Body")
             {
                 material.SetFloat("_UseBumpMap", 0f);
-                material.SetFloat("_PGRBodyRampStrength", source.Float("_SkinRate", 0.15f));
+                material.SetFloat("_PGRClothShadowWidth", 0.55f);
+                material.SetFloat("_PGRClothAOFloor", 0.94f);
+                material.SetFloat("_PGRBodyRampStrength", source.Float("_SkinRate", 0.15f) * 0.75f);
+                material.SetFloat("_PGRBodyRampSpread", 0.15f);
+                material.SetColor("_FirstShadowMultColor", new Color(0.93f, 0.87f, 0.85f));
+                material.SetColor("_CoolShadowMultColor", new Color(0.90f, 0.86f, 0.88f));
+                material.SetVector("_PGRSurfaceLighting", new Vector4(0.14f, 0.045f, 0f, 22f));
             }
         }
 
         private static void ConfigureRadianceSurface(Material material, ShimmerMaterial source, string part)
+        {
+            ConfigurePyroathSurface(material, source);
+            if (!source.shader.Contains("-_PBR"))
+                return;
+
+            // The original roughness and metal maps distinguish the woven panels from the trim.
+            switch (part)
+            {
+                case "Upper":
+                    material.SetFloat("_BumpScale", source.Float("_BumpScale", 1f) * 0.82f);
+                    material.SetFloat("_ReflectionStrength", source.Float("_CubemapIntensity", 1f) * 0.59f);
+                    material.SetVector("_SourceFabric", new Vector4(0.52f, 0.57f, 0.58f, 0.20f));
+                    break;
+                case "Down":
+                    material.SetFloat("_BumpScale", source.Float("_BumpScale", 1f) * 0.78f);
+                    material.SetFloat("_ReflectionStrength", source.Float("_CubemapIntensity", 1f) * 0.57f);
+                    material.SetFloat("_MatCapStrength", 0.15f);
+                    material.SetVector("_SourceFabric", new Vector4(0.59f, 0.67f, 0.70f, 0.22f));
+                    break;
+                case "Engine":
+                    material.SetFloat("_ReflectionStrength", source.Float("_CubemapIntensity", 1f) * 0.61f);
+                    break;
+                case "Bead":
+                    // Compensate for the source gem tint in our simpler MatCap blend.
+                    material.SetColor("_Color", new Color(0.86f, 0.51f, 0.29f));
+                    material.SetFloat("_MatCapStrength", 0.28f);
+                    material.SetFloat("_SpecularStrength", 2.2f);
+                    break;
+            }
+        }
+
+        private static void ConfigurePyroathSurface(Material material, ShimmerMaterial source)
         {
             ConfigureShimmerLayer(material, source);
             if (!source.shader.Contains("-_PBR"))
@@ -181,31 +218,6 @@ namespace PGRDesktop.Editor
                 material.SetVector("_SourceShadowBand", new Vector4(source.Float("_FirstShadow", 0.51f),
                     source.Float("_SmoothFactor", 0.015f), first, 1f));
             }
-
-            // The original roughness and metal maps distinguish the woven panels from the trim.
-            switch (part)
-            {
-                case "Upper":
-                    material.SetFloat("_BumpScale", source.Float("_BumpScale", 1f) * 0.82f);
-                    material.SetFloat("_ReflectionStrength", source.Float("_CubemapIntensity", 1f) * 0.59f);
-                    material.SetVector("_SourceFabric", new Vector4(0.52f, 0.57f, 0.58f, 0.20f));
-                    break;
-                case "Down":
-                    material.SetFloat("_BumpScale", source.Float("_BumpScale", 1f) * 0.78f);
-                    material.SetFloat("_ReflectionStrength", source.Float("_CubemapIntensity", 1f) * 0.57f);
-                    material.SetFloat("_MatCapStrength", 0.15f);
-                    material.SetVector("_SourceFabric", new Vector4(0.59f, 0.67f, 0.70f, 0.22f));
-                    break;
-                case "Engine":
-                    material.SetFloat("_ReflectionStrength", source.Float("_CubemapIntensity", 1f) * 0.61f);
-                    break;
-                case "Bead":
-                    // Compensate for the source gem tint in our simpler MatCap blend.
-                    material.SetColor("_Color", new Color(0.86f, 0.51f, 0.29f));
-                    material.SetFloat("_MatCapStrength", 0.28f);
-                    material.SetFloat("_SpecularStrength", 2.2f);
-                    break;
-            }
         }
 
         private static void ConfigureRadianceEffectMaterial(Material material, ShimmerMaterial source)
@@ -225,24 +237,24 @@ namespace PGRDesktop.Editor
                 material.SetFloat("_DissolutionThreshold", 1f);
         }
 
-        private static GameObject BuildRadianceEffect(RadianceEffect source)
+        private static GameObject BuildPyroathEffect(RadianceEffect source, string folder)
         {
-            var template = LoadRadiance<TextAsset>(source.template).text;
+            var template = LoadStagedAsset<TextAsset>(folder, source.template).text;
             foreach (var reference in source.references.OrderByDescending(item => item.marker.Length))
             {
-                var guid = AssetDatabase.AssetPathToGUID(RadianceFolder + "/" + reference.path);
+                var guid = AssetDatabase.AssetPathToGUID(folder + "/" + reference.path);
                 if (string.IsNullOrEmpty(guid))
-                    throw new FileNotFoundException("Missing Radiance effect asset.", reference.path);
+                    throw new FileNotFoundException("Missing Pyroath effect asset.", reference.path);
                 template = template.Replace(reference.marker, guid);
             }
             var relative = "Effects/" + source.label + ".prefab";
-            var path = RadianceFolder + "/" + relative;
+            var path = folder + "/" + relative;
             if (!File.Exists(path) || File.ReadAllText(path) != template)
             {
                 File.WriteAllText(path, template);
                 AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
             }
-            return LoadRadiance<GameObject>(relative);
+            return LoadStagedAsset<GameObject>(folder, relative);
         }
 
         [Serializable]
@@ -256,7 +268,7 @@ namespace PGRDesktop.Editor
         }
 
         [Serializable]
-        private sealed class RadianceEffect
+        private class RadianceEffect
         {
             public string label, mount, template;
             public ShimmerAssetReference[] references;

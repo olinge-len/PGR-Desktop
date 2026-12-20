@@ -2,6 +2,7 @@ using System.Collections;
 using NUnit.Framework;
 using System.Linq;
 using PGRDesktop.Characters;
+using PGRDesktop.Settings;
 using UnityEngine;
 using UnityEngine.TestTools;
 
@@ -13,6 +14,289 @@ namespace PGRDesktop.Tests
     /// </summary>
     public class RealCharacterCatalogTests
     {
+        [UnityTest]
+        public IEnumerator RealCatalog_LivJimengDisplaysInHome()
+        {
+#if UNITY_EDITOR
+            var catalog = UnityEditor.AssetDatabase.LoadAssetAtPath<CharacterCatalog>(
+                "Assets/Content/Private/Characters/CharacterCatalog.asset");
+            if (catalog?.Get("liv-jimeng") == null)
+                Assert.Ignore("Liv Jimeng private assets are not imported in this checkout.");
+            Assert.IsNotNull(CharacterPacks.LoadResource<Texture2D>("CharacterPortraits/liv-jimeng"),
+                "The character selector uses the game's original 2D portrait.");
+            Assert.IsNotNull(CharacterPacks.LoadResource<Texture2D>("CharacterPortraits/liv-jimeng_default"),
+                "The default skin card uses the game's original 2D portrait.");
+            Assert.IsNotNull(CharacterPacks.LoadResource<Texture2D>("Shop/LivJimeng"),
+                "The shop uses original game 2D artwork.");
+            yield return UnityEngine.SceneManagement.SceneManager.LoadSceneAsync("Home");
+            yield return null;
+            var ui = PGRDesktop.Home.HomeUIController.Instance;
+            Assert.IsTrue(ui.CharacterSelection.SelectForCapture("liv-jimeng", "default"));
+            var stage = Object.FindObjectOfType<PGRDesktop.Scenes.HomeStageController>();
+            Assert.IsTrue(stage.Show("homeland"));
+            var character = ui.CharacterSelection.Current;
+            var face = character.Animator.transform.Find("R5LifuMd010011Face").GetComponent<SkinnedMeshRenderer>().sharedMaterial;
+            StringAssert.StartsWith("R5LifuMd010011FaceHEAO", face.GetTexture("_LightMapTex").name);
+            Assert.Greater(face.GetFloat("_PGRFaceNormalFromMask"), 0f);
+            Assert.IsNull(face.GetTexture("_PGRFaceRamp"), "Liv must not inherit Lucia's lighting ramp.");
+            var shade = character.Animator.transform.Find("R5LifuMd010011Shade").GetComponent<SkinnedMeshRenderer>().sharedMaterial;
+            Assert.That(shade.GetFloat("_Alpha"), Is.InRange(0.01f, shade.GetColor("_Color").a));
+            var chestMotion = character.Animator.GetComponent<PyroathChestMotion>();
+            Assert.IsTrue(chestMotion != null && chestMotion.enabled, "Liv's two rigged chest springs must bind.");
+            var left = character.Animator.transform.Find(
+                "Root/Bip001/Bip001Pelvis/Bip001Spine/Bip001Spine1/Bip001Spine2/ChestBoneL00");
+            var right = left.parent.Find("ChestBoneR00");
+            chestMotion.enabled = false;
+            var originalPosition = character.Animator.transform.position;
+            var leftPose = left.localRotation;
+            var rightPose = right.localRotation;
+            chestMotion.Apply(1f / 60f);
+            character.Animator.transform.position = originalPosition + Vector3.up * 0.023f;
+            chestMotion.Apply(1f / 60f);
+            Assert.That(Quaternion.Angle(leftPose, left.localRotation), Is.InRange(3f, 9.02f));
+            Assert.That(Quaternion.Angle(rightPose, right.localRotation), Is.InRange(3f, 9.02f));
+            chestMotion.RestoreAnimatedPose();
+            character.Animator.transform.position = originalPosition;
+            chestMotion.enabled = true;
+            PGRDesktop.App.AppShell.FreezeCharacterForCapture(character.Root);
+            yield return null;
+            AssertFiniteBounds(character.Root);
+            var streaks = character.Root.GetComponent<LivJimengIdleDisplay>()
+                .GetComponentsInChildren<ParticleSystem>(true).Where(system => system.name == "GLow (1)").ToArray();
+            Assert.AreEqual(2, streaks.Length, "Both source idle light streaks must remain available.");
+            foreach (var streak in streaks)
+            {
+                Assert.Greater(streak.main.startSizeXMultiplier, 0f);
+                Assert.LessOrEqual(streak.main.startSizeXMultiplier, 0.75f,
+                    "Idle light streaks must stay within the wrist area.");
+            }
+            var capture = System.Environment.GetEnvironmentVariable("PGR_LIV_CAPTURE_PATH");
+            if (!string.IsNullOrEmpty(capture))
+            {
+                var texture = PGRDesktop.App.ScreenshotCapture.CaptureStage(Camera.main, 1920, 1080);
+                System.IO.File.WriteAllBytes(capture, texture.EncodeToPNG());
+                Object.Destroy(texture);
+
+            }
+#else
+            Assert.Ignore("Real catalog test only runs in the editor.");
+            yield break;
+#endif
+        }
+
+        [UnityTest]
+        public IEnumerator RealCatalog_LivJimengActionsStayInFrame()
+        {
+#if UNITY_EDITOR
+            var catalog = UnityEditor.AssetDatabase.LoadAssetAtPath<CharacterCatalog>(
+                "Assets/Content/Private/Characters/CharacterCatalog.asset");
+            if (catalog?.Get("liv-jimeng") == null)
+                Assert.Ignore("Liv Jimeng private assets are not imported in this checkout.");
+            yield return UnityEngine.SceneManagement.SceneManager.LoadSceneAsync("Home");
+            yield return null;
+            var ui = PGRDesktop.Home.HomeUIController.Instance;
+            Assert.IsTrue(ui.CharacterSelection.SelectForCapture("liv-jimeng", "default"));
+            var stage = Object.FindObjectOfType<PGRDesktop.Scenes.HomeStageController>();
+            Assert.IsTrue(stage.Show("homeland"));
+            var character = ui.CharacterSelection.Current;
+            PGRDesktop.App.AppShell.FreezeCharacterForCapture(character.Root);
+            var pelvis = character.Root.transform.Find("Root/Bip001");
+            var rig = pelvis.parent;
+            var rest = rig.localPosition;
+            var presentation = new LobbyPresentation();
+            var fade = ui.gameObject.AddComponent<CanvasGroup>();
+            try
+            {
+                foreach (var action in LobbyActions.All)
+                {
+                    var cameraPosition = stage.NearCamera.transform.position;
+                    var cameraRotation = stage.NearCamera.transform.rotation;
+                    var farPosition = stage.FarCamera.transform.position;
+                    var binding = character.Root.GetComponent<LobbyPerformance>().FindState(action.State);
+                    var hasCameraMovement = binding?.CameraTrack != null;
+                    var nearFov = stage.NearCamera.fieldOfView;
+                    var approachStart = 0f;
+                    presentation.Play(character.Animator, character.Root.transform, character.CharacterId,
+                        stage.NearCamera, stage.FarCamera, action.State, fade);
+                    foreach (var time in new[] { 0.05f, 0.2f, 0.5f, 0.9f, 0.98f })
+                    {
+                        rig.localPosition = rest;
+                        character.Animator.Play(LobbyActions.StateHash(action.State), 0, time);
+                        character.Animator.Update(0f);
+                        var depthBefore = Vector3.Dot(pelvis.position, stage.NearCamera.transform.forward);
+                        presentation.Update();
+                        var viewport = stage.NearCamera.WorldToViewportPoint(pelvis.position);
+                        Assert.That(viewport.x, Is.InRange(0.2f, 0.8f), action.State + " at " + time);
+                        Assert.Greater(viewport.z, 1f, action.State + " must remain in front of the camera.");
+                        if (action.State == LobbyActions.ExternalActivity && Mathf.Approximately(time, 0.05f))
+                            approachStart = viewport.z;
+                        if (action.State == LobbyActions.ExternalActivity && Mathf.Approximately(time, 0.20f))
+                        {
+                            var push = Vector3.Dot(stage.NearCamera.transform.position - cameraPosition,
+                                cameraRotation * Vector3.forward);
+                            Assert.That(push, Is.InRange(0.7f, 0.95f), "Liv's native idle shot pushes in during her approach.");
+                            Assert.That(viewport.z, Is.InRange(1.1f, 1.6f), "The approach should end in a close-up.");
+                            Assert.That(approachStart - viewport.z, Is.GreaterThan(2.5f));
+                        }
+                        if (action.State == LobbyActions.Board2 && Mathf.Approximately(time, 0.2f))
+                            Assert.Greater(viewport.x, 0.66f, "The report should start on the right side of the shot.");
+                        if (action.State == LobbyActions.Board2 && Mathf.Approximately(time, 0.98f))
+                            Assert.That(viewport.x, Is.InRange(0.40f, 0.60f), "Liv should walk back to centre.");
+                        if (action.State == LobbyActions.ExternalActivity && Mathf.Approximately(time, 0.90f))
+                            Assert.Greater(fade.alpha, 0.85f, "The source after-app-close sequence closes to black.");
+                        if (action.State == LobbyActions.ExternalActivity && Mathf.Approximately(time, 0.50f))
+                            Assert.AreEqual(0f, fade.alpha, "The fade should not flash during the approach.");
+                        if (!hasCameraMovement)
+                        {
+                            Assert.That(Vector3.Distance(stage.NearCamera.transform.position, cameraPosition), Is.LessThan(0.001f), action.State);
+                            Assert.That(Quaternion.Angle(stage.NearCamera.transform.rotation, cameraRotation), Is.LessThan(0.05f), action.State);
+                            Assert.That(Vector3.Distance(stage.FarCamera.transform.position, farPosition), Is.LessThan(0.001f), action.State);
+                            Assert.That(stage.NearCamera.fieldOfView, Is.EqualTo(nearFov).Within(0.001f), action.State);
+                            Assert.That(Vector3.Dot(pelvis.position, stage.NearCamera.transform.forward),
+                                Is.EqualTo(depthBefore).Within(0.002f), action.State);
+                        }
+                    }
+                    presentation.Stop();
+                    Assert.AreEqual(0f, fade.alpha, "The native cinematic fade must clear when the action stops.");
+                    Assert.That(Vector3.Distance(rig.localPosition, rest), Is.LessThan(0.001f));
+                }
+            }
+            finally
+            {
+                presentation.Stop();
+                Object.Destroy(fade);
+            }
+#else
+            Assert.Ignore("Real catalog test only runs in the editor.");
+            yield break;
+#endif
+        }
+
+        [Test]
+        public void RealCatalog_LivSubtitlesUseFullChineseTextInAllLanguages()
+        {
+            const string path = "Lobby/liv-jimeng/Subtitles/";
+            var entrance = CharacterPacks.LoadResource<TextAsset>(path + LobbyActions.Enter);
+            if (entrance == null)
+                Assert.Ignore("Liv Jimeng private subtitles are not imported in this checkout.");
+            var cases = new[]
+            {
+                (LobbyVoiceLanguage.Mandarin, new[] {2f, 6f, 10.6f, 15.2f, 22f, 27.5f, 32.8f}, 25f),
+                (LobbyVoiceLanguage.Japanese, new[] {2f, 6f, 9f, 15.2f, 21f, 27.5f, 33f}, 25f),
+                (LobbyVoiceLanguage.Cantonese, new[] {2f, 6f, 10.6f, 15.2f, 21f, 25.1f, 35.9f}, 24.2f)
+            };
+            var expected = "我曾想成为不拖累大家的强大队友；渐渐的……我想与你交心，成为朋友；经历那许多之后，彼此的陪伴刻入灵魂，我会用“家人”这个词来形容你我……而今天，我更愿意这样表述——早上好，我亲爱的你，今天又是崭新的一天。";
+            foreach (var (language, times, beforeGreeting) in cases)
+            {
+                var cues = times.Select(time => LobbyPresentation.EvaluateSubtitle(entrance.text, language, time, true));
+                Assert.AreEqual(expected, string.Concat(cues), language.ToString());
+                Assert.IsEmpty(LobbyPresentation.EvaluateSubtitle(entrance.text, language, beforeGreeting, true),
+                    "The greeting must not appear during the preceding pause.");
+            }
+            foreach (var action in LobbyActions.All.Where(action => action.State != LobbyActions.Enter))
+            {
+                var subtitle = CharacterPacks.LoadResource<TextAsset>(path + action.State);
+                Assert.NotNull(subtitle, action.State);
+                var chinese = LobbyPresentation.EvaluateSubtitle(subtitle.text, LobbyVoiceLanguage.Mandarin, 20f, true);
+                Assert.IsNotEmpty(chinese, action.State);
+                foreach (var (language, _, _) in cases)
+                    Assert.AreEqual(chinese, LobbyPresentation.EvaluateSubtitle(subtitle.text, language, 20f, true),
+                        action.State + " " + language);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator RealCatalog_LobbySkinsRestoreSubtleFringeShading()
+        {
+#if UNITY_EDITOR
+            var catalog = UnityEditor.AssetDatabase.LoadAssetAtPath<CharacterCatalog>(
+                "Assets/Content/Private/Characters/CharacterCatalog.asset");
+            if (catalog == null)
+                Assert.Ignore("Private character catalog is required.");
+            var holder = new GameObject("FringeShadingRegression");
+            try
+            {
+                var manager = holder.AddComponent<CharacterManager>();
+                manager.Catalog = catalog;
+                foreach (var definition in catalog.All)
+                foreach (var skin in definition.Skins)
+                {
+                    var character = manager.ShowCharacter(definition.Id, skin.Id);
+                    yield return null;
+                    var shadows = character.Root.GetComponentsInChildren<FringeShadow>(true);
+                    var supported = definition.Id is "pyroath" or "selena-pianissimo" or "liv-jimeng" or "alpha-nimian";
+                    Assert.That(shadows, Has.Length.EqualTo(supported ? 1 : 0), definition.Id + "/" + skin.Id);
+                    if (supported)
+                    {
+                        var serialized = new UnityEditor.SerializedObject(shadows[0]);
+                        Assert.IsNotNull(serialized.FindProperty("fringe").objectReferenceValue, skin.Id);
+                        var expected = definition.Id == "pyroath" ? 0.26f :
+                            definition.Id == "selena-pianissimo" ? 0.19f :
+                            definition.Id == "alpha-nimian" ? 0.18f : 0.15f;
+                        Assert.That(serialized.FindProperty("strength").floatValue, Is.EqualTo(expected).Within(0.001f),
+                            definition.Id + "/" + skin.Id);
+                        var falloff = serialized.FindProperty("contact").vector4Value;
+                        Assert.That(falloff.x, Is.LessThan(falloff.y));
+                        Assert.That(falloff.y, Is.LessThan(falloff.z));
+                        Assert.That(falloff.z, Is.LessThan(falloff.w));
+                    }
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(holder);
+            }
+#else
+            Assert.Ignore("Private catalog test runs in the editor.");
+            yield break;
+#endif
+        }
+
+        [UnityTest]
+        public IEnumerator RealCatalog_LivJimengHasFinitePosesThroughoutLobbyAnimations()
+        {
+#if UNITY_EDITOR
+            var catalog = UnityEditor.AssetDatabase.LoadAssetAtPath<CharacterCatalog>(
+                "Assets/Content/Private/Characters/CharacterCatalog.asset");
+            if (catalog?.Get("liv-jimeng") == null)
+                Assert.Ignore("Liv Jimeng private assets are not imported in this checkout.");
+
+            var stage = new GameObject("LivJimengPoseTestStage");
+            try
+            {
+                var manager = stage.AddComponent<CharacterManager>();
+                manager.Catalog = catalog;
+                var character = manager.ShowCharacter("liv-jimeng", "default");
+                yield return null;
+                var animator = character.Animator;
+                // This isolated rig has no lobby audio receiver while scrubbing poses.
+                animator.fireEvents = false;
+                var states = new[] { LobbyActions.IdleState }.Concat(LobbyActions.All.Select(action => action.State));
+                foreach (var state in states)
+                {
+                    foreach (var time in new[] { 0f, 0.05f, 0.25f, 0.5f, 0.95f })
+                    {
+                        animator.Play(state, 0, time);
+                        animator.Update(0f);
+                        foreach (var bone in character.Root.GetComponentsInChildren<Transform>(true))
+                        {
+                            var position = bone.position;
+                            Assert.IsFalse(float.IsNaN(position.sqrMagnitude) || float.IsInfinity(position.sqrMagnitude),
+                                state + " at " + time + ": " + bone.name);
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(stage);
+            }
+#else
+            Assert.Ignore("Real catalog test only runs in the editor.");
+            yield break;
+#endif
+        }
+
         [UnityTest]
         public IEnumerator RealCatalog_PyroathPlaysDisplayIdleInPlace()
         {
@@ -118,8 +402,10 @@ namespace PGRDesktop.Tests
                 Assert.AreEqual("pyroath", selection.CurrentCharacterId);
                 Assert.AreEqual("露西亚-誓炎", pyroath.DisplayName);
                 Assert.IsNull(catalog.Get("changyu"));
-                var expected = catalog.Get("selena-pianissimo") == null
-                    ? new[] { pyroath.Id } : new[] { pyroath.Id, "selena-pianissimo" };
+                var expected = new[] { pyroath.Id }
+                    .Concat(catalog.Get("selena-pianissimo") == null ? System.Array.Empty<string>() : new[] { "selena-pianissimo" })
+                    .Concat(catalog.Get("liv-jimeng") == null ? System.Array.Empty<string>() : new[] { "liv-jimeng" })
+                    .Concat(catalog.Get("alpha-nimian") == null ? System.Array.Empty<string>() : new[] { "alpha-nimian" });
                 CollectionAssert.AreEqual(expected, selection.Characters.Select(character => character.Id));
                 Assert.IsFalse(selection.SelectCharacter("luxiya"));
                 Assert.IsTrue(selection.SelectForCapture("luxiya", "honglian"), selection.LastError);

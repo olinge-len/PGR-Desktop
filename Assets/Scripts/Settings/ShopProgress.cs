@@ -33,14 +33,26 @@ namespace PGRDesktop.Settings
 
         internal static readonly IReadOnlyList<ShopProduct> Catalog = Array.AsReadOnly(new[]
         {
+            new ShopProduct(ShopCategory.Character, "character:alpha-nimian", "alpha-nimian",
+                "露西亚·逆冕", "含涂装 · 泛用式·终", "AlphaNimian", 1000),
+            new ShopProduct(ShopCategory.Character, "character:liv-jimeng", "liv-jimeng",
+                "丽芙·霁梦", "含涂装 · 泛用式·终", "LivJimeng", 1000),
             new ShopProduct(ShopCategory.Character, "character:selena-pianissimo", "selena-pianissimo",
                 "赛琳娜·希声", "含涂装 · 泛用式·终", "Selena", 1000),
             new ShopProduct(ShopCategory.Skin, "skin:pyroath/" + LobbyActions.PyroathRadianceSkinId,
                 "pyroath/" + LobbyActions.PyroathRadianceSkinId, "光耀颂赞", "适用角色 · 露西亚·誓炎", "Radiance", 1000),
             new ShopProduct(ShopCategory.Skin, "skin:pyroath/shimmer", "pyroath/shimmer",
                 "粼海浮荧", "适用角色 · 露西亚·誓炎", "Shimmer", 1000),
+            new ShopProduct(ShopCategory.Skin, "skin:pyroath/" + LobbyActions.PyroathDawnSkinId,
+                "pyroath/" + LobbyActions.PyroathDawnSkinId, "拂晓长誓", "适用角色 · 露西亚·誓炎", "DawnOath", 5000),
+            new ShopProduct(ShopCategory.Skin, "skin:selena-pianissimo/yaoxian",
+                "selena-pianissimo/yaoxian", "曜弦游吟", "适用角色 · 赛琳娜·希声", "Yaoxian", 1000),
+            new ShopProduct(ShopCategory.Skin, "skin:selena-pianissimo/xiguang",
+                "selena-pianissimo/xiguang", "汐光曳影", "适用角色 · 赛琳娜·希声", "Xiguang", 1000),
             new ShopProduct(ShopCategory.Scene, "scene:homeland", "homeland",
                 "家园", "地球观景舱", "Homeland", 1000),
+            new ShopProduct(ShopCategory.Scene, "scene:" + LobbyActions.DawnWeddingSceneId, LobbyActions.DawnWeddingSceneId,
+                "拂晓长誓 · 婚礼殿堂", "大厅场景 · 解锁涂装专属演出", "DawnWedding", 2000),
             new ShopProduct(ShopCategory.Gift, "gift:trust", null,
                 "信赖礼物", "赠送给当前角色", "TrustGift", 100)
         });
@@ -231,7 +243,7 @@ namespace PGRDesktop.Settings
                 stream.Flush(flushToDisk: true);
             }
             if (File.Exists(destination))
-                File.Replace(temporary, destination, null);
+                SettingsStore.ReplaceFile(temporary, destination);
             else
                 File.Move(temporary, destination);
         }

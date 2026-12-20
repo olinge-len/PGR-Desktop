@@ -17,6 +17,8 @@ namespace PGRDesktop.App
         private double sampledAt;
         private double sampledIdle;
         private bool lobbyFocused;
+        private bool externalAppFocused;
+        private bool externalCandidate;
 
         public DesktopActivity Read(double now)
         {
@@ -43,21 +45,33 @@ namespace PGRDesktop.App
                     foreground = window;
                     var process = WindowProcess(window);
                     lobbyFocused = process == ownProcessId;
-                    if (process != 0 && !lobbyFocused && !IsDesktopSurface(window))
-                    {
-                        externalWindow = window;
-                        externalProcess = process;
-                    }
+                    externalAppFocused = false;
+                    externalCandidate = process != 0 && !lobbyFocused && !IsDesktopSurface(window);
+                }
+                // A transient menu or dialog must not replace the application
+                // whose close starts the lobby's 40-second idle timer.
+                if (externalCandidate && !externalAppFocused && GetWindowTextLength(window) > 0 &&
+                    Shortcuts.WindowsRunningApps.IsAppWindow(window))
+                {
+                    externalWindow = window;
+                    externalProcess = WindowProcess(window);
+                    externalAppFocused = true;
                 }
             }
 
-            return new DesktopActivity(lobbyFocused, sampledIdle + now - sampledAt, appClosed);
+            return new DesktopActivity(lobbyFocused, sampledIdle + now - sampledAt, appClosed, externalAppFocused);
         }
 
         private bool IsDesktopSurface(IntPtr window)
         {
             windowClass.Clear();
             GetClassName(window, windowClass, windowClass.Capacity);
+            if (window != IntPtr.Zero)
+            {
+                var title = new StringBuilder(80);
+                GetWindowText(window, title, title.Capacity);
+                if (title.ToString().StartsWith(WallpaperEngineWindow.TitlePrefix, StringComparison.Ordinal)) return true;
+            }
             switch (windowClass.ToString())
             {
                 case "Progman":
@@ -85,6 +99,8 @@ namespace PGRDesktop.App
 
         [DllImport("kernel32.dll")] private static extern uint GetCurrentProcessId();
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextLength(IntPtr window);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr window, StringBuilder text, int length);
         [DllImport("user32.dll")] private static extern IntPtr GetShellWindow();
         [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr window);
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);

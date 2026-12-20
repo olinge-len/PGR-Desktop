@@ -20,7 +20,7 @@ if (Compare-Object $expectedFiles @(Get-ChildItem -LiteralPath $buildDirectory -
 }
 $releaseDirectory = Join-Path $workspace "artifacts/release/$($metadata.version)-preview"
 $intermediateDirectory = Join-Path $workspace "artifacts/verify/wix-$($metadata.version)-preview"
-$setupName = 'PGR_Desktop_Community'
+$setupName = 'PGR_Desktop'
 New-Item -ItemType Directory -Path $releaseDirectory, $intermediateDirectory -Force | Out-Null
 $installerPath = Join-Path $releaseDirectory "$setupName.msi"
 $arguments = @(

@@ -10,6 +10,7 @@ namespace PGRDesktop.Characters
     {
         [SerializeField] private Transform chain;
         [SerializeField] private float rate, damping, elasticity, stiffness, inertia, weight;
+        [SerializeField] private Vector3 endOffset;
         [SerializeField] private float radius;
         [SerializeField] private AnimationCurve radiusCurve;
         [SerializeField] private BoneCollider[] colliders = Array.Empty<BoneCollider>();
@@ -50,7 +51,7 @@ namespace PGRDesktop.Characters
         }
 
         public void Configure(Transform root, float updateRate, float drag, float spring, float rigidity,
-            float follow, float blend)
+            float follow, float blend, Vector3 localEndOffset = default)
         {
             chain = root;
             rate = updateRate;
@@ -59,6 +60,7 @@ namespace PGRDesktop.Characters
             stiffness = rigidity;
             inertia = follow;
             weight = blend;
+            endOffset = localEndOffset;
         }
 
         public void ConfigureCollisions(float jointRadius, AnimationCurve distribution, BoneCollider[] volumes)
@@ -73,7 +75,7 @@ namespace PGRDesktop.Characters
             if (chain == null)
                 return;
             AddJoints(chain, 0f);
-            if (colliders.Length == 0 || chainLength <= 0f)
+            if (colliders.Length == 0 || chainLength <= 0f || radiusCurve == null)
                 return;
             var worldRadius = radius * Mathf.Abs(chain.lossyScale.x);
             foreach (var joint in joints)
@@ -88,6 +90,12 @@ namespace PGRDesktop.Characters
                 var tip = bone.GetChild(0);
                 joints.Add(new Joint { Bone = bone, Tip = tip, Distance = distance + Vector3.Distance(bone.position, tip.position) });
             }
+            // Leaf-only springs have no skinned child. Keep the endpoint virtual.
+            else if (bone == chain && bone.childCount == 0 && endOffset.sqrMagnitude > 1e-8f)
+            {
+                distance += bone.TransformVector(endOffset).magnitude;
+                joints.Add(new Joint { Bone = bone, Distance = distance });
+            }
             chainLength = Mathf.Max(chainLength, distance);
             for (var index = 0; index < bone.childCount; index++)
             {
@@ -98,16 +106,17 @@ namespace PGRDesktop.Characters
 
         private void Update() => RestorePose();
 
-        private void LateUpdate()
+        private void LateUpdate() => Step(Time.deltaTime);
+
+        internal void Step(float deltaTime)
         {
-            var deltaTime = Time.deltaTime;
             var step = Mathf.Clamp(deltaTime * rate, 0f, 2f);
             var retention = Mathf.Pow(1f - damping, step);
             var attraction = 1f - Mathf.Pow(1f - elasticity, step);
             foreach (var joint in joints)
             {
                 var anchor = joint.Bone.position;
-                var target = joint.Tip.position;
+                var target = joint.Tip != null ? joint.Tip.position : joint.Bone.TransformPoint(endOffset);
                 var displacement = anchor - joint.Anchor;
                 joint.Anchor = anchor;
                 if (!joint.Initialized || deltaTime <= 0f || deltaTime > 0.12f || displacement.sqrMagnitude > 0.09f)

@@ -10,7 +10,7 @@ namespace PGRDesktop.App
     internal static class WindowsStartup
     {
         private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
-        private const string ValueName = "PGR Desktop Community";
+        private const string ValueName = "PGR Desktop";
         private const int FileNotFound = 2;
         private const uint ReadString = 0x00000002;
         private const uint RegistryString = 1;

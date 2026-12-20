@@ -25,6 +25,15 @@ namespace PGRDesktop.Shortcuts
             }
         }
 
+        internal static bool IsAppWindow(IntPtr handle)
+        {
+            if (!IsWindowVisible(handle))
+                return false;
+            var style = GetWindowLong(handle, -20);
+            return (style & 0x80) == 0 && (GetWindow(handle, 4) == IntPtr.Zero || (style & 0x40000) != 0) &&
+                (DwmGetWindowAttribute(handle, 14, out var cloaked, sizeof(int)) < 0 || cloaked == 0);
+        }
+
         public static Window[] Read()
         {
             var ownProcess = GetCurrentProcessId();
@@ -34,9 +43,7 @@ namespace PGRDesktop.Shortcuts
             var title = new StringBuilder(512);
             EnumWindows((handle, _) =>
             {
-                if (handle == desktop || !IsWindowVisible(handle) || (GetWindowLong(handle, -20) & 0x80) != 0 ||
-                    (GetWindow(handle, 4) != IntPtr.Zero && (GetWindowLong(handle, -20) & 0x40000) == 0) ||
-                    (DwmGetWindowAttribute(handle, 14, out var cloaked, sizeof(int)) >= 0 && cloaked != 0) ||
+                if (handle == desktop || !IsAppWindow(handle) ||
                     GetWindowThreadProcessId(handle, out var pid) == 0 || pid == ownProcess)
                 {
                     return true;

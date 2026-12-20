@@ -15,6 +15,8 @@ namespace PGRDesktop.Scenes
         public Vector3 CameraPosition;
         public Vector3 CameraEuler;
         public float CameraFieldOfView = 45f;
+        public float CameraFarClipPlane;
+        public float CameraNearClipPlane;
         public bool UseSkybox = true;
         public Material SkyboxMaterial;
         public Color SolidBackgroundColor = new Color(0.04f, 0.05f, 0.07f);
@@ -34,6 +36,7 @@ namespace PGRDesktop.Scenes
         public string CurrentSceneId { get; private set; }
 
         public event Action<string> SceneChanged;
+        public event Action WeddingPresetChanged;
 
         public IReadOnlyList<HomeSceneBinding> AllScenes => Scenes;
 
@@ -47,6 +50,13 @@ namespace PGRDesktop.Scenes
         public Camera FarCamera { get; private set; }
 
         private Light keyLight;
+        private float defaultFarClip;
+        private float defaultNearClip;
+        private DepthTextureMode defaultFarDepth;
+        private WeddingEnvironment activeWedding;
+        public bool? WeddingNightOverride { get; private set; }
+        private float nextWeddingClockCheck;
+        internal Func<DateTime> LocalClock { get; set; } = () => DateTime.Now;
 
         public HomeSceneBinding Get(string id)
         {
@@ -73,9 +83,19 @@ namespace PGRDesktop.Scenes
             var camera = Camera.main;
             if (camera != null)
             {
+                if (defaultFarClip <= 0f)
+                {
+                    defaultFarClip = camera.farClipPlane;
+                    defaultNearClip = camera.nearClipPlane;
+                    defaultFarDepth = camera.depthTextureMode;
+                }
                 camera.transform.position = binding.CameraPosition;
                 camera.transform.rotation = Quaternion.Euler(binding.CameraEuler);
                 camera.fieldOfView = binding.CameraFieldOfView;
+                camera.nearClipPlane = binding.CameraNearClipPlane > 0f ? binding.CameraNearClipPlane : defaultNearClip;
+                camera.farClipPlane = binding.CameraFarClipPlane > 0f ? binding.CameraFarClipPlane : defaultFarClip;
+                camera.depthTextureMode = binding.Root.TryGetComponent<WeddingEnvironment>(out _)
+                    ? defaultFarDepth | DepthTextureMode.Depth : defaultFarDepth;
                 if (Application.isPlaying)
                 {
                     ConfigureCameras(camera, binding);
@@ -103,13 +123,19 @@ namespace PGRDesktop.Scenes
                 }
             }
 
-            var lightmapSet = binding.Root.GetComponent<SceneLightmapSet>();
-            if (lightmapSet != null)
+            var wedding = binding.Root.GetComponent<WeddingEnvironment>();
+            if (wedding != null)
             {
-                lightmapSet.Apply();
+                if (Application.isPlaying)
+                    wedding.SetNight(WeddingNightOverride ?? WeddingEnvironment.IsNight(LocalClock()));
+                wedding.Apply();
+            }
+            else
+            {
+                binding.Root.GetComponent<SceneLightmapSet>()?.Apply();
             }
 
-            var character = GameObject.Find("Stage/Character")?.transform;
+            var character = FindActiveCharacter();
             if (character != null)
             {
                 character.SetPositionAndRotation(CharacterPosition, CharacterRotation);
@@ -118,7 +144,8 @@ namespace PGRDesktop.Scenes
 
             if (Application.isPlaying)
             {
-                (binding.CharacterLighting ?? LobbyCharacterLighting.Hangar).Apply(keyLight, character, NearCamera);
+                (wedding?.CurrentLighting ?? binding.CharacterLighting ?? LobbyCharacterLighting.Hangar)
+                    .Apply(keyLight, character, NearCamera, id, wedding != null && wedding.CurrentPreset == 1);
                 var postFx = camera != null ? camera.GetComponent<StagePostFx>() : null;
                 if (postFx != null)
                 {
@@ -130,8 +157,23 @@ namespace PGRDesktop.Scenes
             }
 
             CurrentSceneId = id;
+            activeWedding = wedding;
+            nextWeddingClockCheck = Time.unscaledTime + 1f;
             SceneChanged?.Invoke(id);
             return true;
+        }
+
+        private void LateUpdate()
+        {
+            if (activeWedding == null)
+                return;
+            if (Time.unscaledTime >= nextWeddingClockCheck)
+            {
+                nextWeddingClockCheck = Time.unscaledTime + 1f;
+                RefreshWeddingClock();
+            }
+            if (keyLight != null && NearCamera != null && !activeWedding.CurrentLighting.FixedDirection)
+                keyLight.transform.rotation = Quaternion.Euler(activeWedding.CurrentLighting.Pitch, NearCamera.transform.eulerAngles.y, 0f);
         }
 
         private void ConfigureCameras(Camera far, HomeSceneBinding binding)
@@ -146,19 +188,60 @@ namespace PGRDesktop.Scenes
                 NearCamera.enabled = false;
                 NearCamera.clearFlags = CameraClearFlags.Depth;
                 NearCamera.cullingMask = 1 << CharacterLayer;
-                NearCamera.nearClipPlane = 0.3f;
-                NearCamera.farClipPlane = 100f;
                 NearCamera.fieldOfView = 20f;
                 NearCamera.allowMSAA = true;
                 NearCamera.renderingPath = RenderingPath.Forward;
                 NearCamera.useOcclusionCulling = false;
                 NearCamera.depthTextureMode = DepthTextureMode.Depth;
-                keyLight = GameObject.Find("Directional Light-Day")?.GetComponent<Light>();
+                // The environment has an identically named daytime sun. Only the
+                // separate, top-level character light should receive the GI preset.
+                foreach (var root in gameObject.scene.GetRootGameObjects())
+                    if (root.TryGetComponent<Light>(out var light) && light.type == LightType.Directional &&
+                        light.cullingMask == 1 << CharacterLayer)
+                    {
+                        keyLight = light;
+                        break;
+                    }
             }
             NearCamera.transform.SetPositionAndRotation(NearPosition, HangarCameraRotation);
+            NearCamera.fieldOfView = 20f;
+            // Scene switches replace both lenses before cancelling the old presentation.
+            NearCamera.nearClipPlane = 0.3f;
+            NearCamera.farClipPlane = 100f;
 
             var postFx = far.GetComponent<StagePostFx>() ?? far.gameObject.AddComponent<StagePostFx>();
             postFx.CharacterCamera = NearCamera;
+        }
+
+        public void SetWeddingTimeOverride(bool? night)
+        {
+            if (WeddingNightOverride == night)
+                return;
+            WeddingNightOverride = night;
+            if (!RefreshWeddingClock())
+                WeddingPresetChanged?.Invoke();
+        }
+
+        internal bool RefreshWeddingClock()
+        {
+            if (activeWedding == null || !activeWedding.SetNight(WeddingNightOverride ?? WeddingEnvironment.IsNight(LocalClock())))
+                return false;
+            activeWedding.Apply();
+            activeWedding.CurrentLighting.Apply(keyLight, FindActiveCharacter(), NearCamera,
+                CurrentSceneId, activeWedding.CurrentPreset == 1);
+            WeddingPresetChanged?.Invoke();
+            return true;
+        }
+
+        private Transform FindActiveCharacter()
+        {
+            // A skin swap disables the old Character immediately but Destroy
+            // removes it only at the end of the frame. Do not relight that
+            // same-name sibling instead of the newly visible character.
+            foreach (Transform child in transform)
+                if (child.name == "Character" && child.gameObject.activeInHierarchy)
+                    return child;
+            return null;
         }
 
         internal static void SetCharacterLayer(Transform root)

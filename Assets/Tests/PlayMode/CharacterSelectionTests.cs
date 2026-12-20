@@ -41,7 +41,8 @@ namespace PGRDesktop.Tests
                 }),
                 new CharacterDefinition("other", "其他", "base", "hangar", new[]
                 {
-                    new SkinDefinition("base", "默认", CreatePrefab("other-base"))
+                    new SkinDefinition("base", "默认", CreatePrefab("other-base")),
+                    new SkinDefinition("crimson", "其他涂装", CreatePrefab("other-crimson"))
                 })
             };
             cleanup.Add(catalog);
@@ -53,7 +54,7 @@ namespace PGRDesktop.Tests
             return new SettingsStore(Path.Combine(directory, "settings.json"));
         }
 
-        private IEnumerator Setup(UserSettings initial = null)
+        private IEnumerator Setup(UserSettings initial = null, System.Func<string, string, string, bool> ownsSkin = null)
         {
             directory = Path.Combine(Path.GetTempPath(), "pgr-selection-" + System.Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
@@ -71,7 +72,7 @@ namespace PGRDesktop.Tests
             manager.Catalog = catalog;
             manager.Parent = parent.transform;
             selection = managerObject.AddComponent<CharacterSelectionController>();
-            selection.Initialize(catalog, manager, Store);
+            selection.Initialize(catalog, manager, Store, ownsSkin: ownsSkin);
             yield return null;
         }
 
@@ -142,6 +143,46 @@ namespace PGRDesktop.Tests
             Assert.AreEqual("other", selection.CurrentCharacterId);
             Assert.AreEqual("base", selection.CurrentSkinId);
             Assert.AreEqual(1, manager.Parent.childCount, "切换角色后只应存在一个实例");
+        }
+
+        [UnityTest]
+        public IEnumerator ManualSwitch_RecallsOutfitsIndependentlyAcrossReload()
+        {
+            var stored = UserSettings.CreateDefault();
+            stored.SelectedCharacterId = "luciya";
+            stored.SelectedSkinId = "crimson";
+            yield return Setup(stored);
+
+            Assert.IsTrue(selection.SelectCharacter("other"));
+            Assert.AreEqual("base", selection.CurrentSkinId, "A matching skin ID must not be borrowed from the previous character.");
+            Assert.IsTrue(selection.SelectSkin("crimson"));
+            Assert.IsTrue(selection.SelectCharacter("luciya"));
+            Assert.AreEqual("crimson", selection.CurrentSkinId, "Keep the last outfit from a legacy settings file.");
+            Assert.IsTrue(selection.SelectSkin("red"));
+            selection.Initialize(catalog, manager, Store);
+            Assert.IsTrue(selection.SelectCharacter("other"));
+            Assert.AreEqual("crimson", selection.CurrentSkinId);
+            Assert.IsTrue(selection.SelectCharacter("luciya"));
+            Assert.AreEqual("red", selection.CurrentSkinId);
+        }
+
+        [UnityTest]
+        public IEnumerator ManualSwitch_UnavailableOutfitFallsBackWithoutForgettingIt()
+        {
+            var stored = UserSettings.CreateDefault();
+            stored.RememberSkin("luciya", "crimson");
+            stored.SelectedCharacterId = "other";
+            var unlocked = false;
+            yield return Setup(stored, (character, skin, defaultSkin) => skin == defaultSkin || unlocked);
+
+            Assert.IsTrue(selection.SelectCharacter("luciya"));
+            Assert.AreEqual("red", selection.CurrentSkinId);
+            Assert.AreEqual("crimson", LoadStored().RememberedSkin("luciya"));
+            Assert.IsTrue(selection.SelectCharacter("other"));
+            unlocked = true;
+            Assert.IsTrue(selection.RotateAssistant());
+            Assert.AreEqual("crimson", selection.CurrentSkinId);
+            Assert.AreEqual("other", LoadStored().SelectedCharacterId, "Assistant rotation must remain transient.");
         }
 
         [UnityTest]

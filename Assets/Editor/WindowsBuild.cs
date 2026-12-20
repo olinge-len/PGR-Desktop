@@ -17,7 +17,7 @@ namespace PGRDesktop
     /// (Unity resolves the last segment as the method name, so the class is <c>Build</c>
     /// and the method is <c>Windows</c>.)
     /// </summary>
-    public static class Build
+    public static partial class Build
     {
         public const string OutputDirectory = "artifacts/win64";
         public const string ExecutableName = "PGRDesktop.exe";
@@ -28,7 +28,9 @@ namespace PGRDesktop
             "Assets/Scenes/Home.unity"
         };
 
-        public static void Windows()
+        public static void Windows() => BuildWindowsPlayer(Path.GetFullPath(OutputDirectory), BuildOptions.None);
+
+        private static BuildReport BuildWindowsPlayer(string buildOutputDirectory, BuildOptions buildOptions)
         {
             var icon = AssetDatabase.LoadAssetAtPath<Texture2D>(IconPath);
             if (icon == null)
@@ -36,7 +38,6 @@ namespace PGRDesktop
             var sizes = PlayerSettings.GetIconSizes(NamedBuildTarget.Standalone, IconKind.Application);
             PlayerSettings.SetIcons(NamedBuildTarget.Standalone, sizes.Select(_ => icon).ToArray(), IconKind.Application);
 
-            var buildOutputDirectory = Path.Combine(Directory.GetCurrentDirectory(), OutputDirectory);
             Directory.CreateDirectory(buildOutputDirectory);
             var miniDockFiles = new[] { "MiniDock.exe", "minidock_tap.dll", "LICENSE" };
             var miniDockSource = Path.GetFullPath("tools/PGRDesktop/MiniDock/bin");
@@ -68,7 +69,7 @@ namespace PGRDesktop
                 locationPathName = Path.Combine(buildOutputDirectory, ExecutableName),
                 target = BuildTarget.StandaloneWindows64,
                 targetGroup = BuildTargetGroup.Standalone,
-                options = BuildOptions.None
+                options = buildOptions
             };
 
             Debug.Log($"[PGRDesktop] Building Windows x64 player to {options.locationPathName}");
@@ -99,7 +100,21 @@ namespace PGRDesktop
                 File.Copy(Path.Combine(miniDockSource, file), Path.Combine(miniDockDestination, file), overwrite: true);
             }
 
+            var panelSource = Path.GetFullPath("PGRPanel-修复版-20261209/PGRPanel-portable-20261122-2202");
+            if (Directory.Exists(panelSource))
+            {
+                var panelDestination = Path.Combine(buildOutputDirectory, "PGRDesktop_Data", "PGRPanel");
+                foreach (var sourceFile in Directory.GetFiles(panelSource, "*", SearchOption.AllDirectories))
+                {
+                    var relativePath = Path.GetRelativePath(panelSource, sourceFile);
+                    var destinationFile = Path.Combine(panelDestination, relativePath);
+                    Directory.CreateDirectory(Path.GetDirectoryName(destinationFile));
+                    File.Copy(sourceFile, destinationFile, overwrite: true);
+                }
+            }
+
             WriteBuildInfo(executable, buildOutputDirectory, summary);
+            return report;
         }
 
         private static void WriteBuildInfo(string executable, string outputDirectory, BuildSummary summary)

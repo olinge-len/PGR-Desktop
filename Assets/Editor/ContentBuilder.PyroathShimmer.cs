@@ -87,7 +87,7 @@ namespace PGRDesktop.Editor
             ?? throw new FileNotFoundException("Staged asset is missing.", folder + "/" + relative);
 
         private static void ConfigureShimmerFringe(GameObject character, Transform head, ShimmerFringe data,
-            string folder = ShimmerFolder, string fringeName = "R6LuxiyaMd019271Hair01")
+            string folder = ShimmerFolder, string fringeName = "R6LuxiyaMd019271Hair01", float closeTextureBlend = 0.31f)
         {
             // Older staged content can still be rebuilt before the original textures are restaged.
             if (data == null)
@@ -115,7 +115,8 @@ namespace PGRDesktop.Editor
             var renderers = Array.ConvertAll(data.maskRenderers,
                 name => character.transform.Find(name).GetComponent<SkinnedMeshRenderer>());
             var textures = Array.ConvertAll(data.masks, mask => LoadStagedAsset<Texture2D>(folder, mask));
-            character.AddComponent<ShimmerFringeTransparency>().Configure(head, fringe, material, renderers, textures, data.fadeDistance);
+            character.AddComponent<ShimmerFringeTransparency>().Configure(head, fringe, material, renderers, textures,
+                data.fadeDistance, closeTextureBlend);
         }
 
         private static GameObject BuildShimmerWrist(ShimmerAssetReference[] references)
@@ -185,8 +186,17 @@ namespace PGRDesktop.Editor
             foreach (var source in data.springs)
             {
                 var motion = nodes[source.node].gameObject.AddComponent<ShimmerBoneMotion>();
-                motion.Configure(nodes[source.root], source.rate, source.damping, source.elasticity,
-                    source.stiffness, source.inertia, source.weight);
+                var springRoot = nodes[source.root];
+                var useXiguangChestTuning = folder == XiguangFolder &&
+                    (springRoot.name == "ChestBoneL003" || springRoot.name == "ChestBoneR003");
+                var useDawnChestTuning = folder == DawnFolder &&
+                    (springRoot.name == "OppeinBoneL00" || springRoot.name == "OppeinBoneR00");
+                // Make the short follow-through readable at lobby camera distance.
+                var dampingScale = useXiguangChestTuning ? 0.77f : useDawnChestTuning ? 0.90f : 1f;
+                var weightScale = useXiguangChestTuning ? 1.65f : useDawnChestTuning ? 1.40f : 1f;
+                motion.Configure(springRoot, source.rate, source.damping * dampingScale,
+                    source.elasticity, source.stiffness, source.inertia,
+                    Mathf.Clamp01(source.weight * weightScale), source.endOffset);
                 if (source.colliders?.Length > 0)
                 {
                     var curve = new AnimationCurve(Array.ConvertAll(source.radiusCurve, key =>
@@ -207,16 +217,19 @@ namespace PGRDesktop.Editor
             return root;
         }
 
-        private static void ConfigureShimmerTexture(ShimmerTexture data, string folder = ShimmerFolder)
+        private static void ConfigureShimmerTexture(ShimmerTexture data, string folder = ShimmerFolder,
+            bool filterDistantDetail = false)
         {
             if (data.kind == "cube")
                 return;
             var importer = (TextureImporter)AssetImporter.GetAtPath(folder + "/" + data.path);
             var textureType = data.kind == "normal" ? TextureImporterType.NormalMap : TextureImporterType.Default;
-            var filter = (FilterMode)Mathf.Clamp(data.filter, 0, 2);
+            var filter = filterDistantDetail ? FilterMode.Trilinear : (FilterMode)Mathf.Clamp(data.filter, 0, 2);
+            var mipmaps = filterDistantDetail || data.mipmaps;
             if (importer.textureType == textureType && importer.sRGBTexture == (data.kind == "color") &&
                 importer.wrapModeU == (TextureWrapMode)data.wrapU && importer.wrapModeV == (TextureWrapMode)data.wrapV &&
-                importer.mipmapEnabled == data.mipmaps && importer.filterMode == filter &&
+                importer.mipmapEnabled == mipmaps && importer.filterMode == filter &&
+                (!filterDistantDetail || importer.anisoLevel == 4) &&
                 importer.textureCompression == TextureImporterCompression.CompressedHQ)
                 return;
 
@@ -225,7 +238,9 @@ namespace PGRDesktop.Editor
             importer.wrapModeU = (TextureWrapMode)data.wrapU;
             importer.wrapModeV = (TextureWrapMode)data.wrapV;
             importer.filterMode = filter;
-            importer.mipmapEnabled = data.mipmaps;
+            importer.mipmapEnabled = mipmaps;
+            if (filterDistantDetail)
+                importer.anisoLevel = 4;
             importer.alphaIsTransparency = false;
             importer.npotScale = TextureImporterNPOTScale.None;
             importer.textureCompression = TextureImporterCompression.CompressedHQ;
@@ -510,7 +525,7 @@ namespace PGRDesktop.Editor
         }
 
         private static AnimatorController BuildShimmerController(Transform root, string folder = ShimmerFolder,
-            string name = "ShimmerDisplay")
+            string name = "ShimmerDisplay", params string[] extraActions)
         {
             var path = folder + "/" + name + ".controller";
             var controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(path)
@@ -518,7 +533,8 @@ namespace PGRDesktop.Editor
             var machine = controller.layers[0].stateMachine;
             var idle = SetShimmerState(machine, LobbyActions.IdleState, PrepareShimmerClip(root, "StandAct0101", true, folder),
                 null, new Vector3(270, 50));
-            var actions = LobbyActions.All.Select(entry => entry.State).ToArray();
+            var states = LobbyActions.All.Select(entry => entry.State);
+            var actions = states.Concat(extraActions).ToArray();
             for (var i = 0; i < actions.Length; i++)
             {
                 var action = actions[i];
@@ -598,6 +614,7 @@ namespace PGRDesktop.Editor
         [Serializable] private sealed class ShimmerSpring
         {
             public string node, root;
+            public Vector3 endOffset;
             public float rate, damping, elasticity, stiffness, inertia, weight, radius;
             public bool enabled;
             public ShimmerCollider[] colliders;

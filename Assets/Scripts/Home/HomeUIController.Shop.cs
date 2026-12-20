@@ -281,10 +281,11 @@ namespace PGRDesktop.Home
         {
             var scene = product.Category == ShopCategory.Scene;
             var character = product.Category == ShopCategory.Character;
+            var fullPortrait = product.Art == "Yaoxian" || product.Art == "Xiguang";
             var baseColor = product.Category switch
             {
                 ShopCategory.Character => new Color32(24, 29, 48, 255),
-                ShopCategory.Skin => new Color32(16, 32, 49, 255),
+                ShopCategory.Skin => product.Art == "Yaoxian" ? new Color32(22, 24, 36, 255) : new Color32(16, 32, 49, 255),
                 ShopCategory.Gift => new Color32(32, 26, 49, 255),
                 _ => new Color32(16, 23, 35, 255)
             };
@@ -294,8 +295,8 @@ namespace PGRDesktop.Home
             mask.gameObject.AddComponent<Mask>().showMaskGraphic = false;
             AddPanel(CreateStretch("Backdrop", mask, Vector2.zero, Vector2.zero), baseColor, raycast: false);
 
-            var texture = scene ? Resources.Load<Texture2D>("Shop/" + product.Art + "Wide") : null;
-            texture ??= Resources.Load<Texture2D>("Shop/" + product.Art);
+            var texture = scene ? CharacterPacks.LoadResource<Texture2D>("Shop/" + product.Art + "Wide") : null;
+            texture ??= CharacterPacks.LoadResource<Texture2D>("Shop/" + product.Art);
             if (product.IsGift)
             {
                 AddGiftArtwork(mask, texture);
@@ -317,20 +318,22 @@ namespace PGRDesktop.Home
             else if (!scene)
             {
                 AddShopShade(mask, "PosterLight", new Vector2(550f, -CardHeight * 0.5f),
-                    new Vector2(CardHeight, 556f), 90f, new Color32(65, 115, 159, 136));
+                    new Vector2(CardHeight, 556f), 90f,
+                    product.Art == "Yaoxian" ? new Color32(102, 99, 140, 105) : new Color32(65, 115, 159, 136));
             }
 
             var picture = scene
                 ? CreateStretch("ProductArt", mask, Vector2.zero, Vector2.zero)
                 : character
                     ? LauncherRect(mask, "ProductArt", 309f, 10f, 506f, 506f)
-                    : LauncherRect(mask, "ProductArt", SkinArtLeft, 0f, CardWidth - SkinArtLeft, CardHeight);
-            var image = character || scene
+                    : LauncherRect(mask, "ProductArt", fullPortrait ? CardWidth - CardHeight * 0.5f - 20f : SkinArtLeft,
+                        0f, fullPortrait ? CardHeight * 0.5f : CardWidth - SkinArtLeft, CardHeight);
+            var image = character || scene || fullPortrait
                 ? picture.gameObject.AddComponent<RawImage>()
                 : picture.gameObject.AddComponent<ShopPosterImage>();
             image.texture = texture;
             image.raycastTarget = false;
-            if (!character)
+            if (!character && !fullPortrait)
             {
                 var artWidth = scene ? CardWidth : CardWidth - SkinArtLeft;
                 var ratio = ((float)texture.width / texture.height) / (artWidth / CardHeight);
@@ -344,8 +347,9 @@ namespace PGRDesktop.Home
             if (scene)
                 AddShopShade(mask, "TextShade", new Vector2(262.5f, -CardHeight * 0.5f),
                     new Vector2(CardHeight, 525f), -90f, baseColor);
-            AddShopShade(mask, "LowerShade", new Vector2(CardWidth * 0.5f, -CardHeight + 78f),
-                new Vector2(CardWidth, 156f), 0f, new Color32(12, 18, 29, 177));
+            if (!fullPortrait)
+                AddShopShade(mask, "LowerShade", new Vector2(CardWidth * 0.5f, -CardHeight + 78f),
+                    new Vector2(CardWidth, 156f), 0f, new Color32(12, 18, 29, 177));
         }
 
         private static void AddGiftArtwork(RectTransform mask, Texture2D texture)
@@ -392,6 +396,10 @@ namespace PGRDesktop.Home
             return icon;
         }
 
+        private bool MatchesShopPage(ShopProduct product) =>
+            product.Category == shopCategory && (shopCategory != ShopCategory.Skin ||
+                product.ContentId.StartsWith(CharacterSelection?.CurrentCharacterId + "/", System.StringComparison.Ordinal));
+
         internal void ShowShopCategory(ShopCategory category)
         {
             if (!shopTabs.ContainsKey(category))
@@ -410,10 +418,11 @@ namespace PGRDesktop.Home
             var hasCards = false;
             foreach (var item in shopItems)
             {
-                var visible = item.Product.Category == category;
+                var visible = MatchesShopPage(item.Product);
                 item.Purchase.transform.parent.gameObject.SetActive(visible);
                 hasCards |= visible;
             }
+            shopEmpty.text = category == ShopCategory.Skin ? "当前角色暂无可选涂装" : "暂无商品";
             shopEmpty.gameObject.SetActive(!hasCards);
             shopFeedback = string.Empty;
             RefreshShopBalance();
@@ -446,7 +455,7 @@ namespace PGRDesktop.Home
 
         private void BuyProduct(ShopProduct product)
         {
-            if (CurrentInternalPage != InternalPage.Shop || shopCategory != product.Category)
+            if (CurrentInternalPage != InternalPage.Shop || !MatchesShopPage(product))
                 return;
 
             var action = product.IsGift ? ResolveLobbyEvent(LobbyActions.TrustIncrease) : null;
@@ -477,7 +486,26 @@ namespace PGRDesktop.Home
                 if (owned)
                     ((RectTransform)row.Value.transform).anchoredPosition = new Vector2(12f, -55f - index++ * 52f);
             }
-            ((RectTransform)ScenePanel.transform).SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 60f + index * 52f);
+            var extraHeight = 0f;
+            if (weddingTimeLabel != null)
+            {
+                var wedding = stage.Get(stage.CurrentSceneId)?.Root?.GetComponent<Scenes.WeddingEnvironment>();
+                var status = (RectTransform)weddingTimeLabel.transform.parent;
+                status.gameObject.SetActive(wedding != null && Progress.OwnsScene(stage.CurrentSceneId));
+                if (status.gameObject.activeSelf)
+                {
+                    status.anchoredPosition = new Vector2(12f, -55f - index++ * 52f);
+                    extraHeight = 28f;
+                    var manual = stage.WeddingNightOverride;
+                    weddingTimeLabel.text = manual.HasValue
+                        ? (manual.Value ? "手动 · 夜景" : "手动 · 白昼")
+                        : (wedding.CurrentPreset == 1 ? "夜景 · 06:00 切换白昼" : "白昼 · 19:00 切换夜景");
+                    var selected = manual.HasValue ? (manual.Value ? 2 : 1) : 0;
+                    for (var i = 0; i < weddingTimeButtons.Length; i++)
+                        weddingTimeButtons[i].interactable = i != selected;
+                }
+            }
+            ((RectTransform)ScenePanel.transform).SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 60f + index * 52f + extraHeight);
         }
     }
 }

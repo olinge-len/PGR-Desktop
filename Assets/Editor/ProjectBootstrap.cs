@@ -17,9 +17,9 @@ namespace PGRDesktop.Editor
     {
         public const string HomeScenePath = "Assets/Scenes/Home.unity";
 
-        private const string ProductName = "PGR Desktop Community";
-        private const string CompanyName = "olinge";
-        private const string ApplicationIdentifier = "com.olinge.pgrdesktop.community";
+        private const string ProductName = "PGR Desktop";
+        private const string CompanyName = "PGR Desktop";
+        private const string ApplicationIdentifier = "com.pgrdesktop.app";
 
         [MenuItem("PGR Desktop/1. Bootstrap Project")]
         public static void Bootstrap()

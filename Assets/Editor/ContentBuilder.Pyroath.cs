@@ -287,8 +287,13 @@ namespace PGRDesktop.Editor
                     material.SetFloat("_PGRFaceRampStrength", 0.24f);
                     material.SetColor("_PGREarShadowTint", new Color(0.737f, 0.649f, 0.624f, 1f));
                     material.SetVector("_PGRFaceDetail", new Vector4(0.072f, 0.27f, 1f, 0.32f));
-                    // Covers the animated lips and inner mouth on this face atlas.
+                    // The teeth and inner mouth wall occupy a separate strip below the front lip UVs.
                     material.SetVector("_PGRFaceOutlineCutout", new Vector4(0.50f, 0.42f, 0.095f, 0.105f));
+                    material.SetVector("_PGRFaceOutlineInnerMouth", new Vector4(0.50f, 0.0362f, 0.337f, 0.0362f));
+                    // Both animated eyelid shells use mirrored islands on the face atlas.
+                    material.SetVector("_PGRFaceEyelidOutlineCutout", new Vector4(0.262f, 0.149f, 0.105f, 0.083f));
+                    // Fade the hull through the lower face atlas where the jaw meets the neck.
+                    material.SetVector("_PGRFaceJawOutlineFade", new Vector4(0.178f, 0.192f, 0.31f, 0.46f));
                     material.SetFloat("_EnvironmentLightingStrength", 0.17f);
                 }
                 else
@@ -572,6 +577,7 @@ namespace PGRDesktop.Editor
                 new[] { new SkinDefinition("default", "泛用型·终", prefab) });
             ApplyShimmerSkin(pyroath);
             ApplyRadianceSkin(pyroath);
+            ApplyDawnSkin(pyroath);
             catalog.Characters.Insert(0, pyroath);
         }
     }

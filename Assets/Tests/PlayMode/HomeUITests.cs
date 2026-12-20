@@ -1,10 +1,12 @@
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.IO;
 using NUnit.Framework;
 using PGRDesktop.App;
 using PGRDesktop.Characters;
 using PGRDesktop.Home;
+using PGRDesktop.Settings;
 using PGRDesktop.Shortcuts;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -24,6 +26,9 @@ namespace PGRDesktop.Tests
             var operation = SceneManager.LoadSceneAsync("Home");
             Assert.IsNotNull(operation, "Home scene must be registered in the build settings.");
             yield return operation;
+            for (var frame = 0; frame < 120 && HomeUIController.Instance?.CharacterSelection == null; frame++)
+                yield return null;
+            Assert.IsNotNull(HomeUIController.Instance?.CharacterSelection, "Home must finish initializing before interaction.");
             yield return null;
         }
 
@@ -197,7 +202,7 @@ namespace PGRDesktop.Tests
         }
 
         [UnityTest]
-        public IEnumerator PyroathLobbyPreview_SecondaryMotionSettlesAndFringeCastsOnFace()
+        public IEnumerator PyroathLobbyPreview_SecondaryMotionSettlesWithSubtleFringeShadows()
         {
             yield return LoadHome();
             var selection = HomeUIController.Instance.CharacterSelection;
@@ -205,6 +210,8 @@ namespace PGRDesktop.Tests
                 Assert.Ignore("Pyroath private content is not imported in this checkout.");
             Assert.IsTrue(selection.SelectForCapture(LobbyActions.PyroathCharacterId, "default"));
             var root = selection.Current.Animator.transform;
+            Assert.IsNotNull(selection.Current.Root.GetComponentInChildren<FringeShadow>(),
+                "Pyroath retains a restrained local fringe shadow.");
             var motion = root.GetComponent<PyroathChestMotion>();
             Assert.IsTrue(motion != null && motion.enabled);
             motion.enabled = false;
@@ -225,22 +232,18 @@ namespace PGRDesktop.Tests
                 Assert.Less(Quaternion.Angle(neutral[i], bones[i].localRotation), 0.06f);
 
             var face = root.GetComponentInChildren<FaceLightingBasis>().GetComponent<Renderer>();
-            var camera = Camera.main;
-            var lit = ScreenshotCapture.CaptureStage(camera, 640, 360);
             var block = new MaterialPropertyBlock();
             face.GetPropertyBlock(block);
-            Assert.Greater(block.GetFloat("_PGRFringeStrength"), 0f);
+            var capture = ScreenshotCapture.CaptureStage(Camera.main, 640, 360);
+            face.GetPropertyBlock(block);
+            Assert.That(block.GetFloat("_PGRFringeStrength"), Is.EqualTo(0.26f).Within(0.001f));
             Assert.IsNotNull(block.GetTexture("_PGRFringeDepth"));
-            face.GetComponent<FringeShadow>().enabled = false;
-            var flat = ScreenshotCapture.CaptureStage(camera, 640, 360);
-            var shaded = lit.GetPixels32();
-            var unshaded = flat.GetPixels32();
-            var changed = 0;
-            for (int i = 0; i < shaded.Length; i++)
-                if (unshaded[i].g - shaded[i].g > 4) changed++;
-            Object.Destroy(lit);
-            Object.Destroy(flat);
-            Assert.That(changed, Is.InRange(3, 600), "Only the skin under the fringe should darken.");
+            var projection = block.GetMatrix("_PGRFringeProjection");
+            var projectionDepthAxis = ((Vector3)projection.GetRow(2)).normalized;
+            var faceRight = ((Vector3)block.GetVector("_PGRFaceRight")).normalized;
+            Assert.That(Mathf.Abs(Vector3.Dot(projectionDepthAxis, faceRight)), Is.LessThan(0.001f),
+                "Fringe contact shadows must not slide toward either cheek.");
+            Object.Destroy(capture);
         }
 
         [UnityTest]
@@ -429,6 +432,76 @@ namespace PGRDesktop.Tests
         }
 
         [UnityTest]
+        public IEnumerator AssistantReturn_FiltersShopAndRestoresOwnedSkinOnce()
+        {
+            yield return LoadHome();
+            var home = HomeUIController.Instance;
+            var selection = home.CharacterSelection;
+            const string selena = "selena-pianissimo";
+            if (selection?.Catalog.Get(selena) == null || selection.Catalog.Get("pyroath")?.GetSkin("shimmer") == null)
+                Assert.Ignore("Both local character packs are required.");
+            var path = Path.Combine(Application.temporaryCachePath, System.Guid.NewGuid() + ".json");
+            var store = new SettingsStore(path);
+            home.SettingsStoreFactory = () => store;
+            selection.Initialize(selection.Catalog, Object.FindObjectOfType<CharacterManager>(), () => store,
+                Object.FindObjectOfType<PGRDesktop.Scenes.HomeStageController>(), home.Progress.OwnsSkin);
+            try
+            {
+                Assert.IsTrue(selection.SelectCharacter("pyroath", persist: false));
+                Assert.IsFalse(selection.RotateAssistant());
+                home.OpenInternalPage(InternalPage.Shop);
+                home.ShowShopCategory(ShopCategory.Skin);
+                var shimmer = home.CanvasRoot.Find("ShopPage").GetComponentsInChildren<Button>()
+                    .Single(button => button.name == "Purchase_Shimmer");
+                Assert.IsTrue(home.Progress.TryPurchase("character:" + selena, out var message), message);
+                Assert.IsTrue(selection.SelectCharacter(selena, persist: false));
+                Assert.IsFalse(shimmer.gameObject.activeInHierarchy);
+                shimmer.onClick.Invoke();
+                Assert.AreEqual(9000, home.Progress.Balance);
+                Assert.IsTrue(selection.SelectCharacter("pyroath", persist: false));
+                Assert.IsTrue(shimmer.gameObject.activeInHierarchy);
+                shimmer.onClick.Invoke();
+                Assert.IsTrue(selection.SelectSkin("shimmer"));
+                var lobby = new DesktopActivity(true, 0);
+                var external = new DesktopActivity(false, 0, externalAppFocused: true);
+                home.UpdateLobbyActivity(1, lobby);
+                home.UpdateLobbyActivity(2, external);
+                home.UpdateLobbyActivity(3, lobby);
+                Assert.AreEqual("pyroath", selection.CurrentCharacterId);
+                home.CloseInternalPage();
+                home.UpdateLobbyActivity(4, lobby);
+                Assert.AreEqual(selena, selection.CurrentCharacterId);
+                home.UpdateLobbyActivity(5, new DesktopActivity(false, 0));
+                home.UpdateLobbyActivity(6, lobby);
+                Assert.AreEqual(selena, selection.CurrentCharacterId);
+                Assert.IsTrue(home.TryPlayLobbyAction(LobbyActions.IdleState));
+                home.UpdateLobbyActivity(7, external);
+                var deadline = Time.realtimeSinceStartup + 3f;
+                while (selection.CurrentCharacterId == selena && Time.realtimeSinceStartup < deadline)
+                {
+                    yield return null;
+                    home.UpdateLobbyActivity(8, lobby);
+                }
+                Assert.AreEqual("shimmer", selection.CurrentSkinId);
+                Assert.AreEqual(8000, home.Progress.Balance);
+
+                home.OpenInternalPage(InternalPage.Characters);
+                home.CharactersPanel.GetComponentsInChildren<Button>().Single(button => button.name == "AssistantRotation")
+                    .onClick.Invoke();
+                Assert.IsTrue(new SettingsStore(path).Load().DisableAssistantRotation);
+                home.CloseInternalPage();
+                home.UpdateLobbyActivity(9, external);
+                home.UpdateLobbyActivity(10, lobby);
+                Assert.AreEqual("shimmer", selection.CurrentSkinId);
+            }
+            finally
+            {
+                File.Delete(path);
+                File.Delete(path + SettingsStore.BackupSuffix);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator CharacterCards_UseIndependentGamePortraits()
         {
             var portraits = new[] { "pyroath", "pyroath_default", "pyroath_shimmer", "selena-pianissimo", "selena-pianissimo_default" };
@@ -478,6 +551,115 @@ namespace PGRDesktop.Tests
             Assert.IsTrue(selection.SelectCharacter("selena-pianissimo", persist: false), selection.LastError);
             AssertPortraits(home.CharacterButtons, "pyroath", "selena-pianissimo");
             AssertPortraits(home.SkinButtons, "selena-pianissimo_default");
+
+            if (selection.Catalog.Get("liv-jimeng") != null)
+            {
+                home.ShopButton.onClick.Invoke();
+                home.ShowShopCategory(ShopCategory.Character);
+                var livPurchase = shop.GetComponentsInChildren<Button>(true)
+                    .Single(button => button.name == "Purchase_LivJimeng");
+                Assert.AreEqual("LivJimeng", livPurchase.transform.parent.GetComponentInChildren<RawImage>().texture.name);
+                livPurchase.onClick.Invoke();
+                home.OpenInternalPage(InternalPage.Characters);
+                Assert.IsTrue(selection.SelectCharacter("liv-jimeng", persist: false), selection.LastError);
+                AssertPortraits(home.CharacterButtons, "pyroath", "selena-pianissimo", "liv-jimeng");
+                AssertPortraits(home.SkinButtons, "liv-jimeng_default");
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator YaoxianShop_PurchasesEquipsAndPersistsOnlyForSelena()
+        {
+            const string characterId = "selena-pianissimo";
+            const string skinId = "yaoxian";
+            var path = Path.Combine(Path.GetTempPath(), "pgr-yaoxian-" + System.Guid.NewGuid().ToString("N") + ".json");
+            var previous = HomeUIController.ProgressPathOverride;
+            HomeUIController.ProgressPathOverride = path;
+            try
+            {
+                yield return LoadHome();
+                var home = HomeUIController.Instance;
+                var selection = home.CharacterSelection;
+                if (selection?.Catalog.Get(characterId)?.GetSkin(skinId) == null)
+                    Assert.Ignore("Yaoxian private content is required.");
+
+                home.OpenInternalPage(InternalPage.Shop);
+                var shop = home.CanvasRoot.Find("ShopPage");
+                shop.GetComponentsInChildren<Button>().Single(button => button.name == "Purchase_Selena").onClick.Invoke();
+                home.ShowShopCategory(ShopCategory.Skin);
+                Assert.IsFalse(shop.GetComponentsInChildren<Button>().Any(button => button.name == "Purchase_Yaoxian"));
+                Assert.IsTrue(selection.SelectCharacter(characterId, persist: false), selection.LastError);
+                Assert.IsFalse(selection.SelectSkin(skinId, persist: false));
+                home.OpenInternalPage(InternalPage.Shop);
+                home.ShowShopCategory(ShopCategory.Skin);
+                var purchase = shop.GetComponentsInChildren<Button>().Single(button => button.name == "Purchase_Yaoxian");
+                Assert.IsFalse(shop.GetComponentsInChildren<Button>().Any(button => button.name == "Purchase_Shimmer"));
+                var art = purchase.transform.parent.GetComponentInChildren<RawImage>();
+                Assert.AreEqual("Yaoxian", art.texture.name);
+                Assert.AreEqual(256, art.texture.width);
+                Assert.AreEqual(512, art.texture.height);
+                Assert.AreEqual(new Rect(0f, 0f, 1f, 1f), art.uvRect);
+                var balance = home.Progress.Balance;
+                purchase.onClick.Invoke();
+                purchase.onClick.Invoke();
+                Assert.AreEqual(balance - 1000, home.Progress.Balance);
+                Assert.IsFalse(purchase.interactable);
+                Assert.IsTrue(selection.SelectSkin(skinId, persist: false), selection.LastError);
+                home.OpenInternalPage(InternalPage.Characters);
+                AssertPortraits(home.SkinButtons, "selena-pianissimo_default", "selena-pianissimo_yaoxian");
+                home.Progress.Flush();
+                var restored = new ShopProgress(path);
+                Assert.AreEqual(balance - 1000, restored.Balance);
+                Assert.IsTrue(restored.OwnsSkin(characterId, skinId, "default"));
+            }
+            finally
+            {
+                HomeUIController.ProgressPathOverride = previous;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator YaoxianLighting_SwitchesClothAndReflectionWithoutMovingCharacter()
+        {
+            yield return LoadHome();
+            var home = HomeUIController.Instance;
+            var stage = Object.FindObjectOfType<PGRDesktop.Scenes.HomeStageController>();
+            var selection = home.CharacterSelection;
+            if (selection?.Catalog.Get("selena-pianissimo")?.GetSkin("yaoxian") == null ||
+                stage.Get("dawn-wedding") == null || stage.Get("homeland") == null)
+                Assert.Ignore("Yaoxian and private scenes are required.");
+            Assert.IsTrue(selection.SelectForCapture("selena-pianissimo", "yaoxian"), selection.LastError);
+            var root = selection.Current.Root.transform;
+            var cloth = root.GetComponentsInChildren<SkinnedMeshRenderer>()
+                .First(node => node.name.EndsWith("Upper01") || node.name.EndsWith("Upper02"));
+            var block = new MaterialPropertyBlock();
+            var lit = Shader.PropertyToID("_PGRSceneLitTint");
+            var reflection = Shader.PropertyToID("_PGRSceneReflectionTint");
+            Assert.IsTrue(stage.Show("hangar"));
+            var pivot = root.position;
+            var camera = stage.NearCamera.transform.position;
+            cloth.GetPropertyBlock(block);
+            var hangar = block.GetVector(lit);
+            Assert.AreEqual(Vector4.one, block.GetVector(reflection));
+            Assert.IsTrue(stage.Show("homeland"));
+            cloth.GetPropertyBlock(block);
+            Assert.That(block.GetVector(lit).z, Is.GreaterThan(hangar.z));
+            Assert.That(block.GetVector(reflection).z, Is.GreaterThan(1f));
+            stage.SetWeddingTimeOverride(false);
+            Assert.IsTrue(stage.Show("dawn-wedding"));
+            cloth.GetPropertyBlock(block);
+            var daylight = block.GetVector(lit);
+            Assert.That(block.GetVector(reflection).x, Is.GreaterThan(1f));
+            stage.SetWeddingTimeOverride(true);
+            cloth.GetPropertyBlock(block);
+            Assert.That(block.GetVector(lit).x, Is.LessThan(daylight.x));
+            Assert.That(block.GetVector(reflection).z, Is.GreaterThan(1f));
+            Assert.AreEqual(pivot, root.position);
+            Assert.AreEqual(camera, stage.NearCamera.transform.position);
+            Assert.IsTrue(stage.Show("hangar"));
+            cloth.GetPropertyBlock(block);
+            Assert.AreEqual(hangar, block.GetVector(lit));
+            Assert.AreEqual(Vector4.one, block.GetVector(reflection));
         }
 
         [UnityTest]
@@ -570,6 +752,105 @@ namespace PGRDesktop.Tests
             Assert.IsTrue(animator.GetCurrentAnimatorStateInfo(0).IsName(LobbyActions.IdleState));
         }
 
+        [UnityTest]
+        public IEnumerator DawnOath_PurchaseAndPlayBoardFourInBothScenes()
+        {
+            yield return LoadHome();
+            var home = HomeUIController.Instance;
+            var selection = home.CharacterSelection;
+            var stage = Object.FindObjectOfType<PGRDesktop.Scenes.HomeStageController>();
+            const string skin = LobbyActions.PyroathDawnSkinId;
+            const string state = LobbyActions.DawnBoardAction;
+            if (selection?.Catalog.Get(LobbyActions.PyroathCharacterId)?.GetSkin(skin) == null || stage?.Get("homeland") == null)
+                Assert.Ignore("Dawn Oath and Homeland private content are required.");
+
+            Assert.IsTrue(selection.SelectCharacter(LobbyActions.PyroathCharacterId, persist: false), selection.LastError);
+            Assert.IsFalse(home.TryPlayLobbyAction(state));
+            Assert.IsFalse(selection.SelectSkin(skin, persist: false));
+            home.ShopButton.onClick.Invoke();
+            var shop = home.CanvasRoot.Find("ShopPage");
+            shop.GetComponentsInChildren<Button>(true).Single(button => button.name == "ShopTab_Skin").onClick.Invoke();
+            var purchase = shop.GetComponentsInChildren<Button>().Single(button => button.name == "Purchase_DawnOath");
+            Assert.AreEqual("DawnOath", purchase.transform.parent.GetComponentInChildren<RawImage>().texture.name);
+            var balance = home.Progress.Balance;
+            purchase.onClick.Invoke();
+            Assert.AreEqual(balance - 5000, home.Progress.Balance);
+            Assert.IsTrue(selection.SelectSkin(skin, persist: false), selection.LastError);
+            home.OpenInternalPage(InternalPage.Characters);
+            AssertPortraits(home.SkinButtons, "pyroath_default", "pyroath_dawn-oath");
+
+            var root = selection.Current.Root.transform;
+            var animator = selection.Current.Animator;
+            var head = root.GetComponentsInChildren<Transform>().Single(node => node.name == "Bip001Head");
+            var wedding = root.GetComponent<LobbyPerformance>().FindState(LobbyActions.DawnWeddingBoardAction);
+            Assert.AreEqual(wedding != null, animator.HasState(0, LobbyActions.StateHash(LobbyActions.DawnWeddingBoardAction)));
+            if (wedding != null)
+                Assert.AreEqual(LobbyActions.DawnWeddingSceneId, wedding.RequiredSceneId);
+            Assert.IsFalse(animator.HasState(0, LobbyActions.StateHash("UiStand1")));
+            Assert.That(root.GetComponentsInChildren<ShimmerBoneMotion>().Length, Is.GreaterThan(20));
+            Object.FindObjectOfType<FocusPowerController>()?.Configure(60, 60);
+            animator.speed = 0f;
+            var framing = Vector3.zero;
+            foreach (var scene in new[] { "hangar", "homeland" })
+            {
+                Assert.IsTrue(stage.Show(scene));
+                var camera = stage.NearCamera;
+                var homePosition = camera.transform.localPosition;
+                Assert.IsTrue(home.TryPlayLobbyAction(state));
+                animator.Play(LobbyActions.StateHash(state), 0, 0.42f);
+                animator.Update(0f);
+                yield return null;
+                Assert.That(animator.GetCurrentAnimatorClipInfo(0).Single().clip.length, Is.EqualTo(27.3f).Within(0.25f));
+                Assert.That(Vector3.Distance(camera.transform.localPosition, homePosition), Is.GreaterThan(0.01f));
+                var projected = camera.WorldToViewportPoint(head.position);
+                Assert.That(projected.z, Is.GreaterThan(camera.nearClipPlane));
+                if (scene == "hangar")
+                    framing = projected;
+                else
+                    Assert.That(Vector3.Distance(framing, projected), Is.LessThan(0.001f));
+                Assert.AreSame(Resources.Load<AudioClip>("PyroathLobby/Voice/" + state),
+                    root.Find("Lobby Preview Voice").GetComponent<AudioSource>().clip);
+            }
+            var settingsPath = Path.Combine(Path.GetTempPath(), "pgr-dawn-" + System.Guid.NewGuid() + ".json");
+            var previousStore = home.SettingsStoreFactory;
+            var store = new SettingsStore(settingsPath);
+            home.SettingsStoreFactory = () => store;
+            try
+            {
+                var draft = store.Load();
+                draft.ShowLobbySubtitles = true;
+                store.Save(draft);
+                foreach (var code in new[] { "ja", "ca" })
+                {
+                    home.OpenInternalPage(InternalPage.Settings);
+                    home.CanvasRoot.Find("DesktopSettings/SettingsSheet/LobbyVoiceLanguage")
+                        .GetComponent<Button>().onClick.Invoke();
+                    home.DesktopSettings.SaveButton.onClick.Invoke();
+                    home.DesktopSettings.Close();
+                    Assert.IsTrue(home.TryPlayLobbyAction(state));
+                    animator.Play(LobbyActions.StateHash(state), 0, 0f);
+                    animator.Update(0f);
+                    yield return null;
+                    yield return null;
+                    var voice = root.Find("Lobby Preview Voice").GetComponent<AudioSource>();
+                    var clip = Resources.Load<AudioClip>($"PyroathLobby/Voice/{code}/{state}");
+                    Assert.IsNotNull(clip);
+                    Assert.AreSame(clip, voice.clip);
+                    voice.timeSamples = 5 * voice.clip.frequency;
+                    yield return null;
+                    yield return null;
+                    var caption = home.CanvasRoot.Find("LobbySubtitle/Label").GetComponent<Text>();
+                    StringAssert.StartsWith("指挥官，今天的待办事项", caption.text);
+                }
+            }
+            finally
+            {
+                home.SettingsStoreFactory = previousStore;
+                File.Delete(settingsPath);
+                File.Delete(settingsPath + SettingsStore.BackupSuffix);
+            }
+        }
+
         private static void AssertPortraits(IEnumerable<Button> buttons, params string[] expected)
         {
             var portraits = buttons.Select(button => button.GetComponentInChildren<RawImage>()).ToArray();
@@ -595,6 +876,11 @@ namespace PGRDesktop.Tests
             {
                 (LobbyActions.PyroathCharacterId, "default"), (LobbyActions.PyroathCharacterId, "shimmer"), (selena, "default")
             };
+            if (selection.Catalog.Get("alpha-nimian") != null)
+            {
+                Assert.IsTrue(home.Progress.TryPurchase("character:alpha-nimian", out var unlockAlpha), unlockAlpha);
+                skins.Add(("alpha-nimian", "default"));
+            }
             var radiance = LobbyActions.PyroathRadianceSkinId;
             if (selection.Catalog.Get(LobbyActions.PyroathCharacterId).GetSkin(radiance) != null)
             {

@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using NUnit.Framework;
 using PGRDesktop.App;
+using PGRDesktop.Characters;
 using PGRDesktop.Home;
 using PGRDesktop.Settings;
 using PGRDesktop.Shortcuts;
@@ -50,6 +51,56 @@ namespace PGRDesktop.Tests
             ui.SetMiniDockLayout(false);
             executor = new FakeExecutor();
             ui.Executor = executor;
+        }
+
+        [UnityTest]
+        public IEnumerator IdleWallpaperSettings_SaveAndPreviewUsesSeparateFullScreenCanvas()
+        {
+            yield return LoadHome();
+            PrepareStore();
+            var ui = HomeUIController.Instance;
+            ui.OpenInternalPage(InternalPage.Settings);
+            var settings = ui.CanvasRoot.Find("DesktopSettings");
+            settings.Find("SettingsSheet/OpenIdleWallpaper").GetComponent<Button>().onClick.Invoke();
+            var page = settings.Find("IdleWallpaperSettings");
+            Assert.IsTrue(page.gameObject.activeInHierarchy);
+            var minutes = page.Find("WallpaperMinutes").GetComponent<InputField>();
+            Assert.AreEqual("30", minutes.text);
+            minutes.text = "17";
+            page.Find("WallpaperFit").GetComponent<Button>().onClick.Invoke();
+            page.Find("WallpaperSave").GetComponent<Button>().onClick.Invoke();
+            var saved = ui.SettingsStoreFactory().Load().IdleWallpaper;
+            Assert.AreEqual(17, saved.IdleMinutes);
+            Assert.AreEqual(IdleWallpaperFit.Fit, saved.Fit);
+            if (Resources.Load<Texture2D>("IdleWallpapers/chaos") == null)
+                Assert.Ignore("Private idle wallpaper assets are not imported in this checkout.");
+            var camera = Camera.main;
+            Assert.IsTrue(camera.enabled);
+            var capture = Environment.GetEnvironmentVariable("PGR_IDLE_WALLPAPER_CAPTURE_DIR");
+            CaptureWallpaperTestImage(capture, "settings.png", camera, ui.Canvas);
+            page.Find("WallpaperPreview").GetComponent<Button>().onClick.Invoke();
+            yield return null;
+            Assert.IsFalse(ui.Canvas.enabled);
+            Assert.IsFalse(camera.enabled);
+            var view = ui.transform.Find("IdleWallpaper");
+            Assert.IsNotNull(view);
+            var picture = view.Find("ReturnSurface/WallpaperImage").GetComponent<RawImage>();
+            Assert.IsNotNull(picture.texture);
+            CaptureWallpaperTestImage(capture, "wallpaper.png", camera, view.GetComponent<Canvas>());
+            view.Find("ReturnSurface").GetComponent<Button>().onClick.Invoke();
+            yield return null;
+            Assert.IsTrue(ui.Canvas.enabled);
+            Assert.IsTrue(camera.enabled);
+            Assert.IsTrue(page.gameObject.activeInHierarchy);
+            Assert.IsNull(ui.transform.Find("IdleWallpaper"));
+        }
+
+        private static void CaptureWallpaperTestImage(string directory, string name, Camera camera, Canvas overlay)
+        {
+            if (string.IsNullOrWhiteSpace(directory)) return;
+            var image = ScreenshotCapture.CaptureStage(camera, 1600, 900, overlay);
+            try { File.WriteAllBytes(Path.Combine(directory, name), image.EncodeToPNG()); }
+            finally { UnityEngine.Object.Destroy(image); }
         }
 
         [UnityTearDown]
@@ -534,6 +585,87 @@ namespace PGRDesktop.Tests
             settings.CloseButton.onClick.Invoke();
             Assert.AreEqual(0f, AudioListener.volume);
             AudioListener.volume = 1f;
+        }
+
+        [UnityTest]
+        public IEnumerator LobbyVoiceSettings_SaveAndApplyToBothCharacters()
+        {
+            yield return LoadHome();
+            PrepareStore();
+            var ui = HomeUIController.Instance;
+            var catalog = ui.CharacterSelection?.Catalog;
+            const string selena = "selena-pianissimo";
+            const string action = "BoardAct0201";
+            if (catalog?.Get(LobbyActions.PyroathCharacterId) == null || catalog.Get(selena) == null)
+                Assert.Ignore("Both private characters are required.");
+            if (Resources.Load<TextAsset>("PyroathLobby/Subtitles/" + action) == null)
+                Assert.Ignore("Local lobby localization resources are required.");
+
+            var store = ui.SettingsStoreFactory();
+            File.WriteAllText(Path.Combine(directory, "settings.json"), "{\"Version\":3}");
+            Assert.AreEqual(LobbyVoiceLanguage.Mandarin, store.Load().VoiceLanguage);
+            Assert.IsFalse(store.Load().ShowLobbySubtitles);
+            ui.OpenInternalPage(InternalPage.Settings);
+            var sheet = ui.CanvasRoot.Find("DesktopSettings/SettingsSheet");
+            var language = sheet.Find("LobbyVoiceLanguage").GetComponent<Button>();
+            var subtitles = sheet.Find("LobbySubtitles").GetComponent<Button>();
+            var label = ui.CanvasRoot.Find("LobbySubtitle/Label").GetComponent<Text>();
+            language.onClick.Invoke();
+            subtitles.onClick.Invoke();
+            ui.DesktopSettings.SaveButton.onClick.Invoke();
+            ui.DesktopSettings.Close();
+            Assert.AreEqual(LobbyVoiceLanguage.Japanese, store.Load().VoiceLanguage);
+            Assert.IsTrue(store.Load().ShowLobbySubtitles);
+
+            var characterId = LobbyActions.PyroathCharacterId;
+            Assert.IsTrue(ui.CharacterSelection.SelectForCapture(characterId, catalog.Get(characterId).DefaultSkinId));
+            Assert.IsTrue(ui.TryPlayLobbyAction(action));
+            var character = ui.CharacterSelection.Current;
+            character.Animator.Play(LobbyActions.StateHash(action), 0, 0f);
+            character.Animator.Update(0f);
+            yield return null;
+            yield return null;
+            var voice = character.Root.transform.Find("Lobby Preview Voice").GetComponent<AudioSource>();
+            Assert.AreSame(Resources.Load<AudioClip>("PyroathLobby/Voice/ja/" + action), voice.clip);
+            Assert.IsTrue(voice.isPlaying);
+            Assert.IsFalse(label.gameObject.activeInHierarchy, "The intro silence must not display subtitles.");
+            voice.timeSamples = 5 * voice.clip.frequency;
+            yield return null;
+            yield return null;
+            Assert.IsTrue(label.gameObject.activeInHierarchy);
+            StringAssert.Contains("指挥官", label.text);
+            Assert.IsTrue(ui.TryPlayLobbyAction(LobbyActions.IdleState));
+            yield return null;
+            yield return null;
+            Assert.IsFalse(label.gameObject.activeInHierarchy);
+
+            ui.OpenInternalPage(InternalPage.Settings);
+            Assert.AreEqual("日语", language.GetComponentInChildren<Text>().text);
+            Assert.AreEqual("已开启", subtitles.GetComponentInChildren<Text>().text);
+            language.onClick.Invoke();
+            ui.DesktopSettings.SaveButton.onClick.Invoke();
+            ui.DesktopSettings.Close();
+            Assert.AreEqual(LobbyVoiceLanguage.Cantonese, store.Load().VoiceLanguage);
+            Assert.IsTrue(ui.CharacterSelection.SelectForCapture(selena, catalog.Get(selena).DefaultSkinId));
+            Assert.IsTrue(ui.TryPlayLobbyAction(action));
+            character = ui.CharacterSelection.Current;
+            character.Animator.Play(LobbyActions.StateHash(action), 0, 0f);
+            character.Animator.Update(0f);
+            yield return null;
+            yield return null;
+            voice = character.Root.transform.Find("Lobby Preview Voice").GetComponent<AudioSource>();
+            Assert.AreSame(Resources.Load<AudioClip>("Lobby/selena-pianissimo/Voice/ca/" + action), voice.clip);
+            Assert.IsTrue(voice.isPlaying);
+            voice.timeSamples = 3 * voice.clip.frequency;
+            yield return null;
+            yield return null;
+            StringAssert.Contains("共感", label.text);
+
+            ui.OpenInternalPage(InternalPage.Settings);
+            subtitles.onClick.Invoke();
+            ui.DesktopSettings.SaveButton.onClick.Invoke();
+            Assert.IsFalse(store.Load().ShowLobbySubtitles);
+            Assert.IsFalse(label.gameObject.activeInHierarchy);
         }
 
         [UnityTest]

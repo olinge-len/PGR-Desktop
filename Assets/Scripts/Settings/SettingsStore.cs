@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.IO;
 using System.Text;
+using System.Runtime.InteropServices;
 using PGRDesktop.Shortcuts;
 using UnityEngine;
 
@@ -171,7 +172,7 @@ namespace PGRDesktop.Settings
                 if (File.Exists(filePath))
                 {
                     File.Copy(filePath, BackupPath, overwrite: true);
-                    File.Replace(tempPath, filePath, destinationBackupFileName: null);
+                    ReplaceFile(tempPath, filePath);
                 }
                 else
                 {
@@ -184,6 +185,34 @@ namespace PGRDesktop.Settings
                 throw;
             }
         }
+
+        internal static void ReplaceFile(string source, string destination)
+        {
+            // ReplaceFileW fails on this Windows profile's cross-volume directory junction.
+            // Resolve both existing files through handles before the atomic replacement.
+            File.Replace(PhysicalFilePath(source), PhysicalFilePath(destination), null);
+        }
+
+        private static string PhysicalFilePath(string path)
+        {
+            if (Application.platform != RuntimePlatform.WindowsEditor &&
+                Application.platform != RuntimePlatform.WindowsPlayer)
+                return path;
+
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
+            var buffer = new StringBuilder(32768);
+            var length = GetFinalPathNameByHandleW(stream.SafeFileHandle.DangerousGetHandle(),
+                buffer, (uint)buffer.Capacity, 0);
+            if (length == 0 || length >= buffer.Capacity)
+                throw new IOException("Could not resolve the saved file path.",
+                    new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()));
+            return buffer.ToString();
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern uint GetFinalPathNameByHandleW(IntPtr file, StringBuilder path,
+            uint capacity, uint flags);
 
         private void MoveCorruptFileAside()
         {

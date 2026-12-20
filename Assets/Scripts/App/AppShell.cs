@@ -30,7 +30,7 @@ namespace PGRDesktop.App
         /// <summary>Command line flag that captures the player framebuffer to a PNG and exits (verification aid).</summary>
         public const string ScreenshotCommandLineFlag = "-pgrScreenshot";
 
-        private const string InstanceMutexName = @"Local\PGRDesktop.Community.SingleInstance";
+        private const string InstanceMutexName = @"Local\PGRDesktop.SingleInstance";
 
         private static AppShell s_instance;
 
@@ -86,7 +86,6 @@ namespace PGRDesktop.App
         {
             initialized = true;
             Application.runInBackground = true;
-            Application.targetFrameRate = 60;
 
             var windowedArgument = GetArgumentValue(WindowedCommandLineFlag);
             if (windowedArgument != null)
@@ -250,7 +249,11 @@ namespace PGRDesktop.App
                 builder.Append(stageController.CurrentSceneId);
                 builder.Append("\",\"active\":[");
                 builder.Append(activeScenes);
-                builder.Append("]}");
+                builder.Append("]");
+                if (stageController.Get(stageController.CurrentSceneId)?.Root?.GetComponent<Scenes.WeddingEnvironment>()
+                    is Scenes.WeddingEnvironment wedding)
+                    builder.Append(",\"weddingPreset\":" + wedding.CurrentPreset);
+                builder.Append("}");
             }
             else
             {
@@ -377,6 +380,12 @@ namespace PGRDesktop.App
 
         internal static void ApplyDisplaySettings(Settings.UserSettings settings)
         {
+            var pacing = Instance != null ? Instance.GetComponent<FocusPowerController>() : null;
+            if (pacing != null && settings != null)
+            {
+                pacing.Configure(settings.FrameRateLimit, pacing.UnfocusedFrameRate, settings.VerticalSync);
+            }
+
             var request = RuntimeSettings.ResolveScreen(
                 settings, StartedWindowed(), Display.main.systemWidth, Display.main.systemHeight);
             if (!Application.isEditor && !request.WindowedOverride)
@@ -610,6 +619,13 @@ namespace PGRDesktop.App
             }
 
             var idleTimeArg = GetArgumentValue("-pgrIdleTime");
+            if (Application.isBatchMode && stageController != null &&
+                TimeSpan.TryParseExact(GetArgumentValue("-pgrWeddingClock"), @"hh\:mm\:ss",
+                    System.Globalization.CultureInfo.InvariantCulture, out var weddingClock))
+            {
+                stageController.LocalClock = () => DateTime.Today + weddingClock;
+                stageController.RefreshWeddingClock();
+            }
             var hasIdleTime = float.TryParse(idleTimeArg, System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture, out var idleTime);
             var characterShaderMode = GetArgumentValue("-pgrCharacterShader");

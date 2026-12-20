@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using UnityEngine;
 
@@ -49,10 +51,28 @@ namespace PGRDesktop.App
             }
         }
 
-        private static string Show(string title, string filter, string initialDirectory, bool save,
-            string defaultFileName = null, bool preserveShortcut = false)
+        public static string[] OpenFiles(string title, string filter, string initialDirectory = null)
         {
-            const int maxPath = 4096;
+            if (!IsSupported) return Array.Empty<string>();
+            try
+            {
+                var packed = Show(title, filter, initialDirectory, save: false, multi: true);
+                if (string.IsNullOrEmpty(packed)) return Array.Empty<string>();
+                var parts = packed.Split('\0');
+                if (parts.Length == 1) return parts;
+                return parts.Skip(1).Select(name => Path.Combine(parts[0], name)).ToArray();
+            }
+            catch (Exception exception)
+            {
+                Debug.LogWarning("[PGRDesktop] multi-file dialog failed: " + exception.Message);
+                return Array.Empty<string>();
+            }
+        }
+
+        private static string Show(string title, string filter, string initialDirectory, bool save,
+            string defaultFileName = null, bool preserveShortcut = false, bool multi = false)
+        {
+            var maxPath = multi ? 65536 : 4096;
             const int overwritePrompt = 0x00000002;
             const int hideReadOnly = 0x00000004;
             const int keepWorkingDirectory = 0x00000008;
@@ -60,10 +80,13 @@ namespace PGRDesktop.App
             const int fileMustExist = 0x00001000;
             const int explorerStyle = 0x00080000;
             const int noDereferenceLinks = 0x00100000;
+            const int allowMultiSelect = 0x00000200;
             var buffer = Marshal.AllocHGlobal(maxPath * sizeof(char));
             var filterBuffer = IntPtr.Zero;
             try
             {
+                if (multi)
+                    Marshal.Copy(new byte[maxPath * sizeof(char)], 0, buffer, maxPath * sizeof(char));
                 var initialLength = Math.Min(defaultFileName?.Length ?? 0, maxPath - 1);
                 if (initialLength > 0)
                 {
@@ -83,11 +106,19 @@ namespace PGRDesktop.App
                     lpstrTitle = title,
                     lpstrInitialDir = initialDirectory,
                     Flags = explorerStyle | keepWorkingDirectory | hideReadOnly | pathMustExist |
-                        (save ? overwritePrompt : fileMustExist) | (preserveShortcut ? noDereferenceLinks : 0)
+                        (save ? overwritePrompt : fileMustExist) | (preserveShortcut ? noDereferenceLinks : 0) |
+                        (multi ? allowMultiSelect : 0)
                 };
 
                 var ok = save ? GetSaveFileName(ref ofn) : GetOpenFileName(ref ofn);
-                return ok ? Marshal.PtrToStringUni(buffer) : null;
+                if (!ok) return null;
+                if (!multi) return Marshal.PtrToStringUni(buffer);
+                // Explorer returns one absolute path, or the directory followed by NUL-separated names.
+                var last = 0;
+                while (last + 1 < maxPath &&
+                       (Marshal.ReadInt16(buffer, last * 2) != 0 || Marshal.ReadInt16(buffer, (last + 1) * 2) != 0))
+                    last++;
+                return Marshal.PtrToStringUni(buffer, last);
             }
             finally
             {

@@ -1817,6 +1817,7 @@ namespace PGRDesktop.Editor
             }
 
             AddHomeland(stage, controller);
+            AddDawnWedding(stage, controller);
             var defaultScene = controller.Scenes.Count > 0 ? controller.Scenes[0].Id : null;
             if (!string.IsNullOrEmpty(defaultScene))
             {
@@ -1940,6 +1941,8 @@ namespace PGRDesktop.Editor
             }
             ApplyPyroathRoster(catalog);
             ApplySelenaRoster(catalog);
+            ApplyLivJimengRoster(catalog);
+            ApplyAlphaNimianRoster(catalog);
 
             Debug.Log("[PGRDesktop] catalog stats: " + catalog.Characters.Count + " characters, " +
                       catalog.Characters.Sum(character => character.Skins != null ? character.Skins.Count : 0) + " skins");

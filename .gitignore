@@ -35,6 +35,8 @@ sysinfo.txt
 # Private / proprietary assets and local conversion work (never commit)
 Assets/Content/Private/
 Assets/Content/Private.meta
+Assets/Content/Rendering/
+Assets/PGRModularBuild_*/
 tools/PGRDesktop/work/
 tools/PGRDesktop/notes/
 tools/PGRDesktop/axix_tool/

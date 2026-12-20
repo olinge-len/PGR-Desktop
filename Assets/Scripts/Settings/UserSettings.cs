@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using PGRDesktop.Shortcuts;
 using UnityEngine;
 
@@ -11,7 +12,10 @@ namespace PGRDesktop.Settings
     [Serializable]
     public sealed class UserSettings
     {
-        public const int CurrentVersion = 3;
+        public const int CurrentVersion = 5;
+        public const int DefaultFrameRateLimit = 60;
+
+        internal static readonly IReadOnlyList<int> FrameRateOptions = Array.AsReadOnly(new[] { 30, 60, 90, 120, 144, 165, 240 });
 
         public const float MinAudioVolume = 0f;
         public const float MaxAudioVolume = 1f;
@@ -28,11 +32,19 @@ namespace PGRDesktop.Settings
 
         public string SelectedSkinId = string.Empty;
 
+        public CharacterOutfit[] CharacterOutfits = Array.Empty<CharacterOutfit>();
+
+        public bool DisableAssistantRotation;
+
         public string SelectedSceneId = string.Empty;
 
         public float AudioVolume = 1f;
 
         public bool Muted;
+
+        public LobbyVoiceLanguage VoiceLanguage;
+
+        public bool ShowLobbySubtitles;
 
         public bool InteractionEnabled = true;
 
@@ -40,6 +52,7 @@ namespace PGRDesktop.Settings
         public bool HudExpanded;
 
         public bool MiniDockEnabled;
+        public DesktopUiMode UiMode;
         public LauncherAppearance LauncherAppearance;
 
         public string[] LauncherPinnedIds = CreateDefaultLauncherPins();
@@ -50,7 +63,13 @@ namespace PGRDesktop.Settings
         public int Width = 1920;
 
         public int Height = 1080;
+
+        public bool VerticalSync = true;
+
+        public int FrameRateLimit = DefaultFrameRateLimit;
+
         public DesktopFilterSettings DesktopFilter;
+        public IdleWallpaperSettings IdleWallpaper = new IdleWallpaperSettings();
 
         public static UserSettings CreateDefault()
         {
@@ -101,12 +120,37 @@ namespace PGRDesktop.Settings
             }
 
             AudioVolume = Mathf.Clamp(AudioVolume, MinAudioVolume, MaxAudioVolume);
+            if (!Enum.IsDefined(typeof(LobbyVoiceLanguage), VoiceLanguage))
+            {
+                VoiceLanguage = LobbyVoiceLanguage.Mandarin;
+            }
             Width = Mathf.Clamp(Width, MinWindowWidth, MaxWindowWidth);
             Height = Mathf.Clamp(Height, MinWindowHeight, MaxWindowHeight);
+            if (Version < 4)
+            {
+                VerticalSync = true;
+                FrameRateLimit = DefaultFrameRateLimit;
+            }
+            else if (!FrameRateOptions.Contains(FrameRateLimit))
+            {
+                FrameRateLimit = DefaultFrameRateLimit;
+            }
+            if (Version < 5)
+            {
+                UiMode = MiniDockEnabled ? DesktopUiMode.MiniDock : DesktopUiMode.Native;
+            }
+            if (!Enum.IsDefined(typeof(DesktopUiMode), UiMode))
+            {
+                UiMode = DesktopUiMode.Native;
+            }
+            MiniDockEnabled = UiMode == DesktopUiMode.MiniDock;
             DesktopFilter.Normalize();
+            IdleWallpaper ??= new IdleWallpaperSettings();
+            IdleWallpaper.Normalize();
             LauncherAppearance.Normalize();
             SelectedCharacterId = SelectedCharacterId ?? string.Empty;
             SelectedSkinId = SelectedSkinId ?? string.Empty;
+            CharacterOutfits = CharacterOutfits ?? Array.Empty<CharacterOutfit>();
             SelectedSceneId = SelectedSceneId ?? string.Empty;
             LauncherPinnedIds = LauncherPinnedIds ?? CreateDefaultLauncherPins();
             LauncherCategories = LauncherCategories ?? Array.Empty<LauncherCategoryName>();
@@ -118,10 +162,46 @@ namespace PGRDesktop.Settings
             Version = Math.Max(Version, CurrentVersion);
         }
 
+        internal string RememberedSkin(string characterId)
+        {
+            return CharacterOutfits.LastOrDefault(entry => entry != null &&
+                entry.CharacterId == characterId && !string.IsNullOrWhiteSpace(entry.SkinId))?.SkinId
+                ?? (characterId == SelectedCharacterId ? SelectedSkinId : null);
+        }
+
+        internal void RememberSkin(string characterId, string skinId)
+        {
+            if (string.IsNullOrWhiteSpace(characterId) || string.IsNullOrWhiteSpace(skinId))
+                return;
+            CharacterOutfits = CharacterOutfits.Where(entry => entry != null && entry.CharacterId != characterId)
+                .Append(new CharacterOutfit { CharacterId = characterId, SkinId = skinId }).ToArray();
+        }
+
         private static string[] CreateDefaultLauncherPins()
         {
             return new[] { DefaultShortcuts.Shop, DefaultShortcuts.Warehouse, DefaultShortcuts.Tasks };
         }
+    }
+
+    [Serializable]
+    public sealed class CharacterOutfit
+    {
+        public string CharacterId;
+        public string SkinId;
+    }
+
+    public enum LobbyVoiceLanguage
+    {
+        Mandarin = 0,
+        Japanese = 1,
+        Cantonese = 2
+    }
+
+    public enum DesktopUiMode
+    {
+        Native = 0,
+        MiniDock = 1,
+        PgrPanel = 2
     }
 
     [Serializable]

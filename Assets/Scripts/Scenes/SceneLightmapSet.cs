@@ -13,6 +13,11 @@ namespace PGRDesktop.Scenes
         public int[] LightmapIndices = new int[0];
         public Vector4[] LightmapOffsets = new Vector4[0];
         public bool UseShadowMask;
+        public bool BakedShadowsOnly;
+        public Texture2D[] ShadowMasks = new Texture2D[0];
+        public Cubemap EnvironmentReflection;
+        public Color FogTint, HeightFogTint;
+        public Vector4 FogRange, HeightFogRange;
 
         public void Apply()
         {
@@ -21,7 +26,7 @@ namespace PGRDesktop.Scenes
                 return;
             }
 
-            var blocks = new MaterialPropertyBlock[Renderers.Length];
+            var block = new MaterialPropertyBlock();
             for (var i = 0; i < Renderers.Length; i++)
             {
                 var renderer = Renderers[i];
@@ -36,12 +41,27 @@ namespace PGRDesktop.Scenes
                     continue;
                 }
 
-                var block = new MaterialPropertyBlock();
                 renderer.GetPropertyBlock(block);
                 block.SetTexture("_LightMap", LightmapColors[index]);
                 block.SetVector("_LightMapST", i < LightmapOffsets.Length ? LightmapOffsets[i] : new Vector4(1f, 1f, 0f, 0f));
+                var hasMask = UseShadowMask && index < ShadowMasks.Length && ShadowMasks[index] != null;
+                block.SetFloat("_UseShadowMask", hasMask ? 1f : 0f);
+                // Stable baked visibility for mapped set pieces; the animated
+                // desktop shadow atlas need not multiply the same occlusion again.
+                block.SetFloat("_BakedShadowsOnly", hasMask && BakedShadowsOnly ? 1f : 0f);
+                if (hasMask)
+                {
+                    block.SetTexture("_ShadowMask", ShadowMasks[index]);
+                }
+                if (EnvironmentReflection != null)
+                {
+                    block.SetTexture("_EnvironmentCube", EnvironmentReflection);
+                    block.SetColor("_HazeTint", FogTint);
+                    block.SetVector("_HazeRange", FogRange);
+                    block.SetColor("_HeightHazeTint", HeightFogTint);
+                    block.SetVector("_HeightHaze", HeightFogRange);
+                }
                 renderer.SetPropertyBlock(block);
-                blocks[i] = block;
                 renderer.lightmapIndex = -1;
             }
         }

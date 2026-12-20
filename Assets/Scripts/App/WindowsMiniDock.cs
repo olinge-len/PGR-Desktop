@@ -32,6 +32,7 @@ namespace PGRDesktop.App
 
         private static string Executable => Path.Combine(Application.dataPath, "MiniDock", "MiniDock.exe");
         private static string Profile => Path.Combine(Application.persistentDataPath, "MiniDock");
+        public static bool IsInstalled => File.Exists(Executable);
 
         public void SetEnabled(bool value)
         {

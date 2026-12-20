@@ -52,14 +52,14 @@ namespace PGRDesktop.Home
 
             if (catalog.Characters.Count == 0)
             {
-                Fail("角色清单为空");
+                LastError = "尚未安装角色，可运行安装包添加。";
                 return;
             }
 
             var settings = LoadSettings();
             var character = catalog.Get(settings.SelectedCharacterId);
-            var skin = ResolveSelectableSkin(character, settings.SelectedSkinId);
-            if (skin == null || character.GetSkin(settings.SelectedSkinId)?.PreviewOnly == true)
+            var skin = ResolveSelectableSkin(character, settings.RememberedSkin(character?.Id));
+            if (skin == null)
             {
                 character = catalog.Characters.FirstOrDefault(HasSelectableSkin);
                 skin = ResolveSelectableSkin(character, null);
@@ -67,11 +67,22 @@ namespace PGRDesktop.Home
 
             if (skin == null)
             {
-                Fail("角色清单没有可选皮肤");
+                LastError = "没有可用角色，请先在商店解锁。";
                 return;
             }
 
             Show(character, skin, persist: false);
+        }
+
+        internal bool RotateAssistant()
+        {
+            var candidates = Characters.Where(character => character.Id != CurrentCharacterId &&
+                IsSelectableSkin(character, character.GetSkin(character.DefaultSkinId))).ToArray();
+            if (candidates.Length == 0 || Current == null)
+                return false;
+
+            var next = candidates[UnityEngine.Random.Range(0, candidates.Length)];
+            return Show(next, ResolveSelectableSkin(next, LoadSettings().RememberedSkin(next.Id)), persist: false);
         }
 
         public bool SelectCharacter(string characterId, bool persist = true)
@@ -89,7 +100,7 @@ namespace PGRDesktop.Home
                 return false;
             }
 
-            var skin = ResolveSelectableSkin(character, CurrentSkinId);
+            var skin = ResolveSelectableSkin(character, LoadSettings().RememberedSkin(character.Id));
             if (skin == null)
             {
                 Fail("角色没有可用皮肤：" + characterId);
@@ -121,7 +132,7 @@ namespace PGRDesktop.Home
                 return false;
             }
 
-            return Show(character, skin, persist);
+            return Show(character, skin, persist, rememberOutfit: true);
         }
 
         public bool SelectForCapture(string characterId, string skinId)
@@ -151,7 +162,7 @@ namespace PGRDesktop.Home
             ? character.Skins.Where(skin => IsSelectableSkin(character, skin))
             : Array.Empty<SkinDefinition>();
 
-        private bool IsSelectableSkin(CharacterDefinition character, SkinDefinition skin) => skin != null &&
+        private bool IsSelectableSkin(CharacterDefinition character, SkinDefinition skin) => skin != null && skin.Prefab != null &&
             !skin.PreviewOnly && (ownsSkin?.Invoke(character.Id, skin.Id, character.DefaultSkinId) ?? true);
 
         private bool HasSelectableSkin(CharacterDefinition character) => character != null &&
@@ -159,13 +170,16 @@ namespace PGRDesktop.Home
 
         private SkinDefinition ResolveSelectableSkin(CharacterDefinition character, string skinId)
         {
-            var skin = character?.ResolveSkin(skinId);
+            var skin = character?.GetSkin(skinId);
             if (IsSelectableSkin(character, skin))
                 return skin;
+            var defaultSkin = character?.GetSkin(character.DefaultSkinId);
+            if (IsSelectableSkin(character, defaultSkin))
+                return defaultSkin;
             return character?.Skins.FirstOrDefault(option => IsSelectableSkin(character, option));
         }
 
-        private bool Show(CharacterDefinition character, SkinDefinition skin, bool persist)
+        private bool Show(CharacterDefinition character, SkinDefinition skin, bool persist, bool rememberOutfit = false)
         {
             if (skin == null || skin.Prefab == null)
             {
@@ -206,7 +220,7 @@ namespace PGRDesktop.Home
                 LastError = string.Empty;
                 if (persist)
                 {
-                    SaveSelection();
+                    SaveSelection(rememberOutfit);
                 }
 
                 Changed?.Invoke();
@@ -250,14 +264,20 @@ namespace PGRDesktop.Home
             }
         }
 
-        private void SaveSelection()
+        private void SaveSelection(bool rememberOutfit)
         {
             try
             {
-                var settings = LoadSettings();
+                var store = SettingsStore();
+                var settings = store.Load();
+                // Preserve the pre-upgrade pair before replacing the active character.
+                if (!settings.CharacterOutfits.Any(entry => entry?.CharacterId == settings.SelectedCharacterId))
+                    settings.RememberSkin(settings.SelectedCharacterId, settings.SelectedSkinId);
+                if (rememberOutfit)
+                    settings.RememberSkin(CurrentCharacterId, CurrentSkinId);
                 settings.SelectedCharacterId = CurrentCharacterId;
                 settings.SelectedSkinId = CurrentSkinId;
-                SettingsStore().Save(settings);
+                store.Save(settings);
             }
             catch (Exception exception)
             {

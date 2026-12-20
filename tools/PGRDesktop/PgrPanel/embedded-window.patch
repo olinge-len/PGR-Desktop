@@ -1,0 +1,102 @@
+--- a/electron/main.cjs
++++ b/electron/main.cjs
+@@ -257,6 +257,7 @@
+ }
+ 
+ function savePos() {
++  if (PGR_DESKTOP_HOST) return;
+   if (!win || win.isDestroyed() || win.isMinimized()) return;
+   try {
+     const b = win.getBounds();
+@@ -293,7 +294,7 @@
+     x: start.x,
+     y: start.y,
+     frame: false,
+-    transparent: !W.acrylic,
++    transparent: PGR_DESKTOP_HOST || !W.acrylic,
+     backgroundColor: "#00000000",
+     hasShadow: false,
+     resizable: false,
+@@ -304,7 +305,7 @@
+     // （必须保持可聚焦，否则 Windows 收不到鼠标移动，点击穿透永远关不掉）
+     alwaysOnTop: !PGR_DESKTOP_HOST && !W.desktopOnly,
+     show: false,
+-    backgroundMaterial: W.acrylic ? "acrylic" : "none",
++    backgroundMaterial: !PGR_DESKTOP_HOST && W.acrylic ? "acrylic" : "none",
+     webPreferences: {
+       preload: path.join(__dirname, "preload.cjs"),
+       contextIsolation: true,
+@@ -362,7 +363,10 @@
+   }
+ 
+   win.once("ready-to-show", () => {
+-    if (!PGR_DESKTOP_HOST) win.show();
++    if (!PGR_DESKTOP_HOST) return win.show();
++    // PGR Desktop embedded host integration v3. Publish only the rendered BrowserWindow.
++    win.on("page-title-updated", event => event.preventDefault());
++    win.setTitle(`PGRDesktop.Panel.${process.pid}`);
+   });
+ 
+   // 窗口失焦 = 点到了面板外面：交给渲染层决定要不要收起
+@@ -385,7 +389,7 @@
+ 
+   /* 换分辨率 / 改缩放 / 插拔显示器后，按存下来的比例重新落位，
+    * 免得窗口停在旧坐标上跑到屏外。 */
+-  if (!screenHooked) {
++  if (!PGR_DESKTOP_HOST && !screenHooked) {
+     screenHooked = true;
+     const reflow = () => {
+       if (!win || win.isDestroyed()) return;
+@@ -556,9 +560,10 @@
+ ipcMain.handle("pgr:zoom", (_e, z) => applyZoom(z));
+ ipcMain.handle("pgr:bounds", () => (win ? win.getBounds() : null));
+ 
+-ipcMain.handle("pgr:prefs", () => ({ topmost: !!P.topmost, autoLaunch: !!P.autoLaunch, mistouch: !!P.mistouch, mistouchMode: P.mistouchMode === "auto" ? "auto" : "hover", desktopOnly: !!W.desktopOnly }));
++ipcMain.handle("pgr:prefs", () => ({ topmost: !PGR_DESKTOP_HOST && !!P.topmost, autoLaunch: !PGR_DESKTOP_HOST && !!P.autoLaunch, mistouch: !!P.mistouch, mistouchMode: P.mistouchMode === "auto" ? "auto" : "hover", desktopOnly: !!W.desktopOnly }));
+ 
+ ipcMain.handle("pgr:setTopmost", (_e, on) => {
++  if (PGR_DESKTOP_HOST) return false;
+   P.topmost = !!on;
+   applyTopmost(P.topmost);
+   config.prefs = { ...(config.prefs || {}), topmost: P.topmost };
+@@ -586,6 +591,7 @@
+   return P.mistouchMode;
+ });
+ ipcMain.handle("pgr:setAutoLaunch", (_e, on) => {
++  if (PGR_DESKTOP_HOST) return false;
+   P.autoLaunch = !!on;
+   try {
+     app.setLoginItemSettings({ openAtLogin: P.autoLaunch });
+@@ -609,7 +615,7 @@
+     if (on) {
+       if (!PGR_DESKTOP_HOST) win.setAlwaysOnTop(true, "screen-saver");
+       win.setIgnoreMouseEvents(false);
+-      win.show();
++      if (!PGR_DESKTOP_HOST) win.show();
+       win.focus();
+     } else {
+       if (!PGR_DESKTOP_HOST) win.setAlwaysOnTop(!W.desktopOnly, "normal");
+@@ -1075,7 +1081,7 @@
+   // 留白变了（换尺寸/换主题/展开收起）就把窗口夹回可取范围：
+   // 渲染层上报的留白已经按「展开态」算，所以这里等于一张看不见的底框，
+   // 拖不到会让展开态出屏的位置
+-  if (!win || win.isDestroyed() || dragTimer) return;
++  if (PGR_DESKTOP_HOST || !win || win.isDestroyed() || dragTimer) return;
+   const b = win.getBounds();
+   const p = clampPanel(b.x, b.y, b.width, b.height);
+   if (p.x !== b.x || p.y !== b.y) win.setPosition(p.x, p.y);
+@@ -1109,7 +1115,13 @@
+ ipcMain.on("pgr:quit", () => app.quit());
+ 
+ app.whenReady().then(() => {
+-  if (!PGR_DESKTOP_HOST) {
++  if (PGR_DESKTOP_HOST) {
++    const parent = process.ppid;
++    setInterval(() => {
++      try { process.kill(parent, 0); }
++      catch (error) { if (error.code === "ESRCH") app.quit(); }
++    }, 1500).unref();
++  } else {
+     try {
+       app.setLoginItemSettings({ openAtLogin: !!P.autoLaunch });
+     } catch {

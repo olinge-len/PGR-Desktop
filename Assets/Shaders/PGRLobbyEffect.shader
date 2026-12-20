@@ -8,6 +8,8 @@ Shader "PGRDesktop/Lobby Effect"
         _SecondColor ("Second Color", Color) = (1,1,1,1)
         _MainTexAlphaSelectorParams ("Alpha Channels", Vector) = (0,0,0,1)
         _IgnoreVertexAlpha ("Ignore Vertex Alpha", Float) = 0
+        [HideInInspector] _IgnoreVertexRgb ("Ignore Vertex RGB", Float) = 0
+        [HideInInspector] _CloudStarLayer ("Star Atlas Color Layer", Float) = 0
         _SecondTex ("Detail Texture", 2D) = "black" {}
         _SecondStrength ("Detail Strength", Float) = 0
         _FlowTex ("Flow Texture", 2D) = "gray" {}
@@ -28,6 +30,7 @@ Shader "PGRDesktop/Lobby Effect"
         _LuminanceTint ("Luminance Tint", Color) = (1,1,1,0)
         _MetalFlake ("Metal Flake Lighting", Float) = 0
         _OpacityScale ("Opacity Scale", Float) = 1
+        [HideInInspector] _TimelineOpacity ("Timeline Opacity", Float) = 1
         _SrcBlend ("Source Blend", Float) = 5
         _DstBlend ("Destination Blend", Float) = 10
         _ZWrite ("Depth Write", Float) = 0
@@ -69,8 +72,9 @@ Shader "PGRDesktop/Lobby Effect"
             float4 _MainTex_ST, _MaskTex_ST, _DissolutionTex_ST, _SecondTex_ST, _FlowTex_ST, _FlowSpeed;
             half4 _MainTexColor, _TintColor, _SecondColor, _MainTexAlphaSelectorParams;
             half4 _HologramFill, _RimColor, _DissolveEdge, _LuminanceTint;
-            half _DissolutionThreshold, _DissolutionSoftness, _CustomAlpha, _EffectBrightness, _OpacityScale;
+            half _DissolutionThreshold, _DissolutionSoftness, _CustomAlpha, _EffectBrightness, _OpacityScale, _TimelineOpacity;
             half _IgnoreVertexAlpha, _SecondStrength, _FlowStrength, _HologramInk, _RimStrength, _RimRange, _MetalFlake;
+            half _IgnoreVertexRgb, _CloudStarLayer;
 
             Varyings vert(Attributes input)
             {
@@ -89,6 +93,7 @@ Shader "PGRDesktop/Lobby Effect"
                 float2 flow = (tex2D(_FlowTex, flowUv).rg - 0.5) * _FlowStrength;
                 half4 textureColor = tex2D(_MainTex, TRANSFORM_TEX(input.uv, _MainTex) + flow);
                 half4 color = _MainTexColor * _TintColor * input.color;
+                color.rgb = _MainTexColor.rgb * _TintColor.rgb * lerp(input.color.rgb, 1.0h, _IgnoreVertexRgb);
                 color.a = _MainTexColor.a * _TintColor.a * lerp(input.color.a, 1.0h, _IgnoreVertexAlpha);
                 half noise = tex2D(_DissolutionTex, TRANSFORM_TEX(input.uv, _DissolutionTex) + flow).r;
                 half surface = _DissolutionThreshold - lerp(0.02h, 0.90h, noise);
@@ -136,8 +141,18 @@ Shader "PGRDesktop/Lobby Effect"
                 half edge = (1.0h - smoothstep(0.02h, 0.16h, surface)) * _DissolveEdge.a;
                 color.rgb += _DissolveEdge.rgb * edge;
                 opacity = max(opacity, edge * dissolve);
-                color.a *= saturate(opacity * _OpacityScale) * _CustomAlpha *
-                    tex2D(_MaskTex, TRANSFORM_TEX(input.uv, _MaskTex)).r * dissolve;
+                half4 mask = tex2D(_MaskTex, TRANSFORM_TEX(input.uv, _MaskTex));
+                color.rgb += mask.rgb * _CloudStarLayer * 0.48h;
+                // These authored wedding star-cloud atlases are additively
+                // layered. Preserve the star mask but keep the dense cyan
+                // knots from overpowering the blue-violet atmosphere.
+                if (_CloudStarLayer > 0.5h)
+                {
+                    half cloudLight = Luminance(color.rgb);
+                    color.rgb = lerp(color.rgb, cloudLight * half3(0.93h, 0.80h, 1.24h), 0.64h) * 0.91h;
+                }
+                color.a *= saturate(opacity * _OpacityScale) * _CustomAlpha * _TimelineOpacity *
+                    lerp(mask.r, mask.a, _CloudStarLayer) * dissolve;
                 clip(color.a - 0.001h);
                 return color;
             }

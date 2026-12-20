@@ -1,0 +1,117 @@
+diff --git a/electron/main.cjs b/electron/main.cjs
+--- a/electron/main.cjs
++++ b/electron/main.cjs
+@@ -48,6 +48,8 @@ function saveConfig() {
+ }
+ 
+ const config = readConfig();
++// PGR Desktop reparents this BrowserWindow into Unity's desktop HWND.
++const PGR_DESKTOP_HOST = process.env.PGR_DESKTOP_HOST === "1" || process.argv.includes("--pgr-desktop-host");
+ // 界面置顶 / 开机自启：存在用户 config 的 prefs 里
+ const P = { topmost: false, autoLaunch: false, mistouch: false, mistouchMode: "hover", ...(config.prefs || {}) };
+ const W = { width: 460, height: 660, margin: 24, acrylic: false, desktopOnly: true, ...(config.window || {}) };
+@@ -299,7 +301,7 @@ function createWindow() {
+     skipTaskbar: true,
+     // 桌面挂件：不置顶，别的窗口一开就盖住它
+     // （必须保持可聚焦，否则 Windows 收不到鼠标移动，点击穿透永远关不掉）
+-    alwaysOnTop: !W.desktopOnly,
++    alwaysOnTop: !PGR_DESKTOP_HOST && !W.desktopOnly,
+     show: false,
+     backgroundMaterial: W.acrylic ? "acrylic" : "none",
+     webPreferences: {
+@@ -310,8 +312,8 @@ function createWindow() {
+     },
+   });
+ 
+-  win.setAlwaysOnTop(!W.desktopOnly, "normal");
+-  win.setVisibleOnAllWorkspaces(true);
++  win.setAlwaysOnTop(!PGR_DESKTOP_HOST && !W.desktopOnly, "normal");
++  win.setVisibleOnAllWorkspaces(!PGR_DESKTOP_HOST);
+ 
+   // 空白处不挡桌面：默认鼠标穿透，主进程按光标位置切回可点
+   win.setIgnoreMouseEvents(true, { forward: true });
+@@ -358,7 +360,9 @@ function createWindow() {
+     win.loadFile(path.join(ROOT, "dist", "index.html"));
+   }
+ 
+-  win.once("ready-to-show", () => win.show());
++  win.once("ready-to-show", () => {
++    if (!PGR_DESKTOP_HOST) win.show();
++  });
+ 
+   // 窗口失焦 = 点到了面板外面：交给渲染层决定要不要收起
+   win.on("blur", () => {
+@@ -601,12 +605,12 @@ ipcMain.on("pgr:modal", (_e, on, size) => {
+   // 平时不置顶；开面板时临时提到最前，关掉恢复，否则弹窗会被别的窗口挡住
+   try {
+     if (on) {
+-      win.setAlwaysOnTop(true, "screen-saver");
++      if (!PGR_DESKTOP_HOST) win.setAlwaysOnTop(true, "screen-saver");
+       win.setIgnoreMouseEvents(false);
+       win.show();
+       win.focus();
+     } else {
+-      win.setAlwaysOnTop(!W.desktopOnly, "normal");
++      if (!PGR_DESKTOP_HOST) win.setAlwaysOnTop(!W.desktopOnly, "normal");
+       // 关掉弹窗后重新按光标位置决定穿透
+       lastIgnore = null;
+     }
+@@ -644,6 +648,10 @@ let topGuardTimer = null;
+ 
+ function applyTopmost(on) {
+   if (!win || win.isDestroyed()) return;
++  if (PGR_DESKTOP_HOST) {
++    try { win.setAlwaysOnTop(false, "normal"); } catch { /* 忽略 */ }
++    return;
++  }
+   try {
+     if (on) {
+       win.setAlwaysOnTop(true, "screen-saver");
+@@ -1099,28 +1107,32 @@ ipcMain.handle("pgr:launch", async (_e, id) => {
+ ipcMain.on("pgr:quit", () => app.quit());
+ 
+ app.whenReady().then(() => {
+-  try {
+-    app.setLoginItemSettings({ openAtLogin: !!P.autoLaunch });
+-  } catch {
+-    /* 忽略 */
++  if (!PGR_DESKTOP_HOST) {
++    try {
++      app.setLoginItemSettings({ openAtLogin: !!P.autoLaunch });
++    } catch {
++      /* 忽略 */
++    }
+   }
+   createWindow();
+-  createTray();
++  if (!PGR_DESKTOP_HOST) createTray();
+   applyTopmost(P.topmost);
+   if (P.mistouch) startGameWatch();
+   // 位置锁定只影响拖动，启动时不需要动窗口交互状态
+ 
+   // 兜底：Ctrl+Alt+Q 随时退出（面板没有窗口边框，容易关不掉）
+-  globalShortcut.register("Control+Alt+Q", () => app.quit());
+-  globalShortcut.register("Control+Alt+H", () => {
+-    if (!win || win.isDestroyed()) return;
+-    win.isVisible() ? win.hide() : win.show();
+-  });
+-  // 锁定穿透的逃生口：即使面板完全不吃鼠标，也能用它切回来
+-  globalShortcut.register("Control+Alt+L", () => {
+-    applyLock(!W.locked);
+-    if (win && !win.isDestroyed()) win.webContents.send("pgr:lock-changed", W.locked);
+-  });
++  if (!PGR_DESKTOP_HOST) {
++    globalShortcut.register("Control+Alt+Q", () => app.quit());
++    globalShortcut.register("Control+Alt+H", () => {
++      if (!win || win.isDestroyed()) return;
++      win.isVisible() ? win.hide() : win.show();
++    });
++    // 锁定穿透的逃生口：即使面板完全不吃鼠标，也能用它切回来
++    globalShortcut.register("Control+Alt+L", () => {
++      applyLock(!W.locked);
++      if (win && !win.isDestroyed()) win.webContents.send("pgr:lock-changed", W.locked);
++    });
++  }
+ 
+   app.on("activate", () => {
+     if (BrowserWindow.getAllWindows().length === 0) createWindow();

@@ -89,7 +89,8 @@ namespace PGRDesktop.Editor
                 instance.transform.position = new Vector3(1000f, 0f, 1000f);
                 instance.transform.rotation = Quaternion.identity;
                 var isSelena = characterId == ContentBuilder.SelenaId;
-                var useHeadFraming = characterId == ContentBuilder.PyroathId || isSelena;
+                var isLivJimeng = characterId == ContentBuilder.LivJimengId;
+                var useHeadFraming = characterId == ContentBuilder.PyroathId || isSelena || isLivJimeng;
                 if (useHeadFraming)
                 {
                     var controller = instance.GetComponent<Animator>()?.runtimeAnimatorController;
@@ -106,12 +107,11 @@ namespace PGRDesktop.Editor
                     var head = instance.GetComponentsInChildren<Transform>().First(bone => bone.name == "Bip001Head");
                     height = head.position.y - instance.transform.position.y;
                     center.x = head.position.x;
-                    center.y = instance.transform.position.y + height * (isSelena ? 0.76f : 0.66f);
-                    if (isSelena || skinId == ShimmerLobbyEffects.SkinId)
+                    center.y = instance.transform.position.y + height * (isSelena ? 0.76f : isLivJimeng ? 0.78f : 0.66f);
+                    if (isSelena || isLivJimeng || skinId == ShimmerLobbyEffects.SkinId)
                         center.z = instance.transform.position.z;
-                    distance = height * (isSelena ? 1.12f : 2.03f);
+                    distance = height * (isSelena || isLivJimeng ? 1.12f : 2.03f);
                 }
-
                 cameraObject = new GameObject("ThumbnailCamera");
                 var camera = cameraObject.AddComponent<Camera>();
                 camera.clearFlags = CameraClearFlags.SolidColor;

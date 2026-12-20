@@ -97,11 +97,17 @@ namespace PGRDesktop.Home
         private Text characterStatus;
         private Button lobbyPreviewToggle;
         private Text lobbyPreviewToggleLabel;
+        private bool rotateAssistants;
+        private bool assistantReturnPending;
+        private bool lobbySeen;
         private readonly LobbyPresentation lobbyPresentation = new LobbyPresentation();
         private LobbyActionTriggers lobbyTriggers;
         private WindowsDesktopActivity desktopActivity;
         private Animator lobbyAnimator;
         private CanvasGroup lobbyPreviewFade;
+        private Text lobbySubtitle;
+        private LobbyVoiceLanguage lobbyVoiceLanguage;
+        private bool showLobbySubtitles;
         private bool showingLobbyPreview;
         private int displayedLobbyState;
         private DateTime displayedMinute = DateTime.MinValue;
@@ -134,6 +140,7 @@ namespace PGRDesktop.Home
 
         private void OnDestroy()
         {
+            DismissIdleWallpaper(wake: false);
             CloseShopProgress();
             ReleaseNativeDock();
             ReleaseLauncher();
@@ -141,6 +148,7 @@ namespace PGRDesktop.Home
             if (stage != null)
             {
                 stage.SceneChanged -= RefreshScenePresentation;
+                stage.WeddingPresetChanged -= LayoutOwnedScenes;
             }
 
             if (Instance == this)
@@ -251,6 +259,16 @@ namespace PGRDesktop.Home
         /// <summary>Closes the topmost overlay (settings, characters, scenes). Returns true if something closed.</summary>
         public bool HandleEscape()
         {
+            if (idleWallpaper != null)
+            {
+                DismissIdleWallpaper();
+                return true;
+            }
+            if (lobbyPresentation.HideDesktopUi)
+            {
+                TryPlayLobbyAction(LobbyActions.IdleState);
+                return true;
+            }
             if (CloseLauncherPopup())
             {
                 return true;
@@ -286,6 +304,12 @@ namespace PGRDesktop.Home
 
         private void Update()
         {
+            if (idleWallpaper != null)
+            {
+                UpdateIdleWallpaper();
+                UpdateMiniDock();
+                return;
+            }
             RefreshClock();
             UpdateLauncher();
             UpdateMiniDock();
@@ -301,7 +325,12 @@ namespace PGRDesktop.Home
 
         private void LateUpdate()
         {
+            if (idleWallpaper != null) return;
             lobbyPresentation.Update();
+            UpdateCinematicUi();
+            var subtitle = showLobbySubtitles ? lobbyPresentation.CurrentSubtitle : string.Empty;
+            if (lobbySubtitle != null && lobbySubtitle.text != subtitle)
+                SetLobbySubtitle(subtitle);
             UpdateShopProgress();
             if (desktopActivity != null)
             {
@@ -312,11 +341,24 @@ namespace PGRDesktop.Home
 
         internal void UpdateLobbyActivity(double now, DesktopActivity activity)
         {
-            var onDesktop = LobbyPreviewAnimator != null &&
+            var onDesktop = idleWallpaper == null && !SuppressWallpaperReturnInput && !lobbyPresentation.HideDesktopUi &&
                 !(DesktopSettings?.IsOpen ?? false) &&
                 !(CharactersPanel?.activeSelf ?? false) &&
                 !(ScenePanel?.activeSelf ?? false) &&
                 CurrentInternalPage != InternalPage.Shop;
+            if (EvaluateIdleWallpaper(now, activity, onDesktop)) return;
+            onDesktop &= LobbyPreviewAnimator != null;
+            if (activity.ExternalAppFocused && lobbySeen && rotateAssistants)
+                assistantReturnPending = true;
+            if (activity.LobbyFocused)
+            {
+                lobbySeen = true;
+                if (assistantReturnPending && onDesktop && !lobbyPresentation.IsPlaying)
+                {
+                    assistantReturnPending = false;
+                    CharacterSelection?.RotateAssistant();
+                }
+            }
             lobbyTriggers.Tick(now, activity, onDesktop);
         }
 
@@ -360,9 +402,12 @@ namespace PGRDesktop.Home
             DesktopSettings.StageGrading = stageGrading;
             DesktopSettings.LauncherAppearanceChanged += SetLauncherAppearance;
             DesktopSettings.LauncherPreviewChanged += PreviewLauncherAppearance;
+            DesktopSettings.IdleWallpaperSaved += ConfigureIdleWallpaper;
+            DesktopSettings.IdleWallpaperPreview += PreviewIdleWallpaper;
             DesktopSettings.Build(CanvasRoot);
             DesktopSettings.Closed += OnSettingsClosed;
-            DesktopSettings.LayoutSaved += SetMiniDockLayout;
+            DesktopSettings.LayoutSaved += SetDesktopUiMode;
+            DesktopSettings.VoiceSettingsSaved += ApplyLobbyVoiceSettings;
             DesktopSettings.NativeDockSettingsRequested += OpenNativeDockSettings;
         }
 
@@ -383,11 +428,12 @@ namespace PGRDesktop.Home
                 (CharactersPanel != null && CharactersPanel.activeSelf) ||
                 (ScenePanel != null && ScenePanel.activeSelf) ||
                 CurrentInternalPage == InternalPage.Shop;
-            ApplyHudVisibility(previewingLauncherAppearance || (preferredHudExpanded && !hasOverlay && !miniDockEnabled));
+            ApplyHudVisibility(desktopUiMode == Settings.DesktopUiMode.Native &&
+                (previewingLauncherAppearance || (preferredHudExpanded && !hasOverlay)));
             launcherGroup.blocksRaycasts = !previewingLauncherAppearance;
-            HudTrayCollapsed.SetActive(!miniDockEnabled);
-            clockArea.gameObject.SetActive(!miniDockEnabled);
-            clockShade.gameObject.SetActive(!miniDockEnabled);
+            HudTrayCollapsed.SetActive(desktopUiMode == Settings.DesktopUiMode.Native);
+            clockArea.gameObject.SetActive(desktopUiMode == Settings.DesktopUiMode.Native);
+            clockShade.gameObject.SetActive(desktopUiMode == Settings.DesktopUiMode.Native);
             expandLauncher.interactable = !hasOverlay;
             SetNavigationActive(GetShortcut(MembersId).Button, CurrentInternalPage == InternalPage.Characters);
             SetNavigationActive(SceneButton, CurrentInternalPage == InternalPage.Scenes);
@@ -443,7 +489,8 @@ namespace PGRDesktop.Home
 
         private void Build()
         {
-            UsingRealStage = GameObject.Find("Stage/Character") != null;
+            UsingRealStage = FindObjectOfType<PGRDesktop.Scenes.HomeStageController>() != null ||
+                GameObject.Find("Stage/Character") != null;
             EnsureEventSystem();
             CreateCanvas();
             CreateBackground();
@@ -461,6 +508,10 @@ namespace PGRDesktop.Home
             CreateDesktopClock();
             CreateLauncher();
             CreateSceneSwitcher();
+            CreateLobbySubtitle();
+            var preferences = LoadSettings();
+            rotateAssistants = !preferences.DisableAssistantRotation;
+            ApplyLobbyVoiceSettings(preferences);
             SceneFade = SceneFadeOverlay.Create(CanvasRoot);
             CreateToast();
             InitializeCharacterSelection();
@@ -470,6 +521,40 @@ namespace PGRDesktop.Home
             ApplySavedFilter();
             RefreshShortcutLabels();
             ApplySavedHud();
+        }
+
+        private void CreateLobbySubtitle()
+        {
+            var bottom = new Vector2(0.5f, 0f);
+            var panel = CreateRect("LobbySubtitle", CanvasRoot, bottom, bottom, bottom,
+                new Vector2(0f, 92f), new Vector2(1320f, 152f));
+            var subtitleCanvas = panel.gameObject.AddComponent<Canvas>();
+            subtitleCanvas.overridePixelPerfect = true;
+            subtitleCanvas.pixelPerfect = true;
+            lobbySubtitle = AddText(panel, string.Empty, 30, Color.white, TextAnchor.LowerCenter,
+                Vector2.zero, Vector2.zero, stretch: true);
+            lobbySubtitle.resizeTextForBestFit = true;
+            lobbySubtitle.resizeTextMinSize = 24;
+            lobbySubtitle.resizeTextMaxSize = 30;
+            lobbySubtitle.lineSpacing = 1.12f;
+            var outline = lobbySubtitle.gameObject.AddComponent<Outline>();
+            outline.effectColor = new Color(0.025f, 0.035f, 0.055f, 0.86f);
+            outline.effectDistance = Vector2.one / Mathf.Max(Canvas.scaleFactor, 0.5f);
+            SetLobbySubtitle(string.Empty);
+        }
+
+        private void SetLobbySubtitle(string text)
+        {
+            lobbySubtitle.text = text;
+            lobbySubtitle.transform.parent.gameObject.SetActive(!string.IsNullOrEmpty(text));
+        }
+
+        private void ApplyLobbyVoiceSettings(UserSettings settings)
+        {
+            lobbyVoiceLanguage = settings.VoiceLanguage;
+            showLobbySubtitles = settings.ShowLobbySubtitles;
+            if (!showLobbySubtitles)
+                SetLobbySubtitle(string.Empty);
         }
 
         private void BindCharacterInteraction()
@@ -496,10 +581,12 @@ namespace PGRDesktop.Home
         private void InitializeCharacterSelection()
         {
             var manager = FindObjectOfType<Characters.CharacterManager>();
-            if (manager == null || manager.Catalog == null)
-            {
+            if (manager == null)
                 return;
-            }
+            if (manager.Catalog == null && !Application.isEditor)
+                manager.Catalog = CharacterPacks.LoadCatalog();
+            if (manager.Catalog == null)
+                return;
 
             var existing = GameObject.Find("Stage/Character");
             if (existing != null)
@@ -522,6 +609,7 @@ namespace PGRDesktop.Home
             manager.CharacterShown += _ => BindCharacterInteraction();
             selection.Changed += () =>
             {
+                assistantReturnPending = false;
                 var stageForAnchor = FindObjectOfType<PGRDesktop.Scenes.HomeStageController>();
                 if (stageForAnchor != null && !string.IsNullOrEmpty(stageForAnchor.CurrentSceneId))
                 {
@@ -529,6 +617,8 @@ namespace PGRDesktop.Home
                 }
 
                 RefreshCharactersPage();
+                if (CurrentInternalPage == InternalPage.Shop && shopCategory == ShopCategory.Skin)
+                    ShowShopCategory(shopCategory);
             };
             CharacterSelection = selection;
 
@@ -591,7 +681,34 @@ namespace PGRDesktop.Home
                 new Vector2(-DockMargin, -104f), new Vector2(CharacterSheetWidth, 188f));
             AddFrame(characterSheet, mirror: true);
             AddText(characterSheet, "角色与皮肤", 30, TextLight, TextAnchor.MiddleLeft,
-                new Vector2(24f, 18f), new Vector2(360f, 40f));
+                new Vector2(24f, 18f), new Vector2(260f, 40f));
+            var rotationRect = CreateRect("AssistantRotation", characterSheet, TopLeftAnchor, TopLeftAnchor,
+                TopLeftAnchor, new Vector2(333f, -20f), new Vector2(210f, 34f));
+            var rotationButton = AddDesktopButton(rotationRect, SelectedSurface);
+            var rotationLabel = AddText(rotationRect, "", 17, TextLight, TextAnchor.MiddleCenter,
+                Vector2.zero, rotationRect.sizeDelta);
+            void RefreshRotation()
+            {
+                rotationLabel.text = rotateAssistants ? "返回时换助理 · 开" : "返回时换助理 · 关";
+                rotationLabel.color = rotateAssistants ? Accent : TextMuted;
+            }
+            RefreshRotation();
+            rotationButton.onClick.AddListener(() =>
+            {
+                try
+                {
+                    var settings = LoadSettings();
+                    settings.DisableAssistantRotation = rotateAssistants;
+                    SettingsStore.Save(settings);
+                    rotateAssistants = !settings.DisableAssistantRotation;
+                    assistantReturnPending = false;
+                    RefreshRotation();
+                }
+                catch (Exception exception)
+                {
+                    ShowMessage("助理设置保存失败：" + exception.Message);
+                }
+            });
             CreateWindowControl(characterSheet, "CloseCharacters", "close", CharacterSheetWidth - 65f,
                 CloseCharactersPage, y: 16f);
             characterStatus = AddText(characterSheet, string.Empty, 18, Accent, TextAnchor.MiddleLeft,
@@ -666,7 +783,7 @@ namespace PGRDesktop.Home
             {
                 var id = character.Id;
                 var defaultSkin = character.ResolveSkin(character.DefaultSkinId);
-                var portrait = Resources.Load<Texture2D>("CharacterPortraits/" + id);
+                var portrait = CharacterPacks.LoadResource<Texture2D>("CharacterPortraits/" + id);
                 var thumbnail = portrait == null && defaultSkin != null ? LoadThumbnail(id, defaultSkin.Id) : null;
                 var selected = id == currentCharacter;
                 if (selected)
@@ -685,7 +802,7 @@ namespace PGRDesktop.Home
             foreach (var skin in CharacterSelection.Skins)
             {
                 var id = skin.Id;
-                var portrait = Resources.Load<Texture2D>("CharacterPortraits/" + currentCharacter + "_" + id);
+                var portrait = CharacterPacks.LoadResource<Texture2D>("CharacterPortraits/" + currentCharacter + "_" + id);
                 var thumbnail = portrait == null ? LoadThumbnail(currentCharacter, id) : null;
                 var selected = id == currentSkin;
                 if (selected)
@@ -724,10 +841,11 @@ namespace PGRDesktop.Home
                 ? performance.Actions.Select(action => (action.State, action.Label))
                 : LobbyActions.All;
 
-        private bool HasLobbyAction(string state)
+        internal bool HasLobbyAction(string state)
         {
             var animator = LobbyPreviewAnimator;
-            return animator != null && animator.HasState(0, LobbyActions.StateHash(state));
+            return animator != null && animator.HasState(0, LobbyActions.StateHash(state)) &&
+                (CurrentLobbyPerformance?.FindState(state)?.AllowsScene(stage?.CurrentSceneId) ?? true);
         }
 
         private void BuildLobbyPreviewList()
@@ -799,7 +917,7 @@ namespace PGRDesktop.Home
         {
             var animator = LobbyPreviewAnimator;
             var stateHash = LobbyActions.StateHash(state);
-            if (animator == null || !animator.HasState(0, stateHash))
+            if (animator == null || !HasLobbyAction(state))
             {
                 return false;
             }
@@ -812,8 +930,9 @@ namespace PGRDesktop.Home
             {
                 var current = CharacterSelection.Current;
                 lobbyPresentation.Play(animator, current.Root.transform, current.CharacterId,
-                    stage?.NearCamera, stage?.FarCamera ?? Camera.main, state, lobbyPreviewFade);
+                    stage?.NearCamera, stage?.FarCamera ?? Camera.main, state, lobbyPreviewFade, lobbyVoiceLanguage);
             }
+            UpdateCinematicUi();
 
             if (!animator.IsInTransition(0) && animator.GetCurrentAnimatorStateInfo(0).fullPathHash == stateHash)
             {
@@ -824,6 +943,20 @@ namespace PGRDesktop.Home
                 animator.CrossFadeInFixedTime(stateHash, 0.16f, 0, 0f);
             }
             return true;
+        }
+
+        private void UpdateCinematicUi()
+        {
+            if (Canvas == null)
+                return;
+            var visible = !lobbyPresentation.HideDesktopUi;
+            if (Canvas.gameObject.activeSelf != visible)
+            {
+                // Hide the whole desktop tree, not just the header. It includes
+                // input hit areas, the launcher, toasts, panels and subtitles.
+                Canvas.gameObject.SetActive(visible);
+                RefreshNativeDockEnabled();
+            }
         }
 
         private void RefreshLobbyPreviewStatus()
@@ -899,7 +1032,7 @@ namespace PGRDesktop.Home
                 return null;
             }
 
-            return Resources.Load<Sprite>("CharacterThumbnails/" + characterId + "_" + skinId);
+            return CharacterPacks.LoadResource<Sprite>("CharacterThumbnails/" + characterId + "_" + skinId);
         }
 
         private Button CreateSystemButtonOn(RectTransform parent, string name, string label, Vector2 position, Vector2 size, Action onClick)
@@ -944,6 +1077,9 @@ namespace PGRDesktop.Home
             }
         }
 
+        private Text weddingTimeLabel;
+        private Button[] weddingTimeButtons;
+
         private void CreateSceneSwitcher()
         {
             stage = FindObjectOfType<Scenes.HomeStageController>();
@@ -985,12 +1121,31 @@ namespace PGRDesktop.Home
                 var sceneId = scene.Id;
                 button.onClick.AddListener(() => SelectScene(sceneId));
                 sceneRows.Add(sceneId, button);
-                AddText(row, scene.DisplayName, 21, TextLight, TextAnchor.MiddleLeft, new Vector2(20f, 0f), new Vector2(230f, 46f));
+                AddText(row, scene.DisplayName, sceneId == LobbyActions.DawnWeddingSceneId ? 19 : 21,
+                    TextLight, TextAnchor.MiddleLeft, new Vector2(20f, 0f), new Vector2(230f, 46f));
                 AddDivider(row, 4f, 12f, 2f, 22f).gameObject.name = "CurrentScene";
                 index++;
             }
 
+            if (stage.Get(LobbyActions.DawnWeddingSceneId) != null)
+            {
+                var mode = CreateRect("WeddingTimePreset", panel, TopLeftAnchor, TopLeftAnchor, TopLeftAnchor,
+                    Vector2.zero, new Vector2(266f, 76f));
+                weddingTimeLabel = AddText(mode, "", 15, TextMuted, TextAnchor.MiddleLeft,
+                    new Vector2(10f, -6f), new Vector2(246f, 28f));
+                weddingTimeLabel.raycastTarget = false;
+                weddingTimeButtons = new[]
+                {
+                    CreateSystemButtonOn(mode, "WeddingAuto", "自动", new Vector2(-184, -52), new Vector2(82, 32),
+                        () => stage.SetWeddingTimeOverride(null)),
+                    CreateSystemButtonOn(mode, "WeddingDay", "白昼", new Vector2(-92, -52), new Vector2(82, 32),
+                        () => stage.SetWeddingTimeOverride(false)),
+                    CreateSystemButtonOn(mode, "WeddingNight", "夜晚", new Vector2(0, -52), new Vector2(82, 32),
+                        () => stage.SetWeddingTimeOverride(true))
+                };
+            }
             stage.SceneChanged += RefreshScenePresentation;
+            stage.WeddingPresetChanged += LayoutOwnedScenes;
             LayoutOwnedScenes();
             RefreshScenePresentation(stage.CurrentSceneId);
             ScenePanel.SetActive(false);
@@ -999,6 +1154,7 @@ namespace PGRDesktop.Home
         private void RefreshScenePresentation(string sceneId)
         {
             lobbyPresentation.CancelForSceneChange();
+            UpdateCinematicUi();
             clockShade.color = new Color32(4, 11, 16, 56);
             navigationShade.color = new Color32(4, 11, 16, 62);
             brandShade.color = new Color32(4, 11, 16, 34);
@@ -1010,6 +1166,8 @@ namespace PGRDesktop.Home
                 row.Value.colors = colors;
                 row.Value.transform.Find("CurrentScene").GetComponent<Image>().color = selected ? Accent : Color.clear;
             }
+            if (ScenePanel != null)
+                LayoutOwnedScenes();
         }
 
         private void SelectScene(string sceneId)
@@ -1222,7 +1380,7 @@ namespace PGRDesktop.Home
             var sceneNote = CreateStretch("ScenePlaceholderLabel", background, new Vector2(24f, 18f), new Vector2(-24f, -18f));
             var text = sceneNote.gameObject.AddComponent<Text>();
             text.font = PlaceholderArt.UiFont;
-            text.text = UsingRealStage ? string.Empty : "PGR DESKTOP COMMUNITY";
+            text.text = UsingRealStage ? string.Empty : "机库场景与角色将在资源管线接入后替换";
             text.fontSize = 20;
             text.color = new Color(0.75f, 0.82f, 0.9f, 0.55f);
             text.alignment = TextAnchor.LowerLeft;
@@ -1258,7 +1416,7 @@ namespace PGRDesktop.Home
                 new Vector2(-24f, 56f));
             var label = labelRect.gameObject.AddComponent<Text>();
             label.font = PlaceholderArt.UiFont;
-            label.text = UsingRealStage ? string.Empty : "社区版 · 演示角色";
+            label.text = UsingRealStage ? string.Empty : "占位角色 PLACEHOLDER\n点击区域（待接入真实角色）";
             label.fontSize = 20;
             label.color = new Color(0.95f, 0.97f, 1f, 0.8f);
             label.alignment = TextAnchor.LowerCenter;
@@ -1495,9 +1653,21 @@ namespace PGRDesktop.Home
         private void ApplySavedHud()
         {
             var settings = LoadSettings();
+            ConfigureIdleWallpaper(settings.IdleWallpaper);
             SetLauncherAppearance(settings.LauncherAppearance);
             preferredHudExpanded = settings.HudExpanded;
-            SetMiniDockLayout(settings.MiniDockEnabled);
+            var uiMode = settings.UiMode;
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            if ((uiMode == Settings.DesktopUiMode.MiniDock && !WindowsMiniDock.IsInstalled) ||
+                (uiMode == Settings.DesktopUiMode.PgrPanel && !WindowsPgrPanel.IsInstalled))
+            {
+                uiMode = Settings.DesktopUiMode.Native;
+                settings.UiMode = uiMode;
+                settings.MiniDockEnabled = false;
+                SettingsStore.Save(settings);
+            }
+#endif
+            SetDesktopUiMode(uiMode);
         }
 
         private static readonly Vector2 TopLeftAnchor = new Vector2(0f, 1f);

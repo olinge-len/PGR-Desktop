@@ -4,9 +4,7 @@ using UnityEngine;
 namespace PGRDesktop.App
 {
     /// <summary>
-    /// Lowers non-essential rendering while the window is in the background and restores the target
-    /// frame rate on focus. Global shortcuts are never intercepted: the controller only changes the
-    /// frame rate and never captures keyboard or mouse input.
+    /// Applies the selected frame pacing on focus and reduces rendering while in the background.
     /// </summary>
     public sealed class FocusPowerController : MonoBehaviour
     {
@@ -14,6 +12,8 @@ namespace PGRDesktop.App
 
         [SerializeField] private int unfocusedFrameRate = 10;
 
+        private bool verticalSync;
+        private int? wallpaperFrameRate;
         public bool IsFocused { get; private set; } = true;
 
         public int FocusedFrameRate => focusedFrameRate;
@@ -35,21 +35,36 @@ namespace PGRDesktop.App
         /// <summary>Applies the frame rate for the given focus state; exposed for tests.</summary>
         public void SetFocused(bool focused)
         {
+            var changed = IsFocused != focused;
             IsFocused = focused;
-            var rate = focused ? focusedFrameRate : unfocusedFrameRate;
-            if (Application.targetFrameRate != rate)
-            {
-                Application.targetFrameRate = rate;
-            }
+            ApplyFramePacing();
 
-            FocusChanged?.Invoke(focused);
+            if (changed)
+            {
+                UnityEngine.Debug.Log($"[PGRDesktop] effective focus={focused}, frameRate={Application.targetFrameRate}");
+                FocusChanged?.Invoke(focused);
+            }
         }
 
-        public void Configure(int focused, int unfocused)
+        public void Configure(int focused, int unfocused, bool verticalSync = false)
         {
             focusedFrameRate = Mathf.Clamp(focused, 1, 240);
             unfocusedFrameRate = Mathf.Clamp(unfocused, 1, 240);
+            this.verticalSync = verticalSync;
             SetFocused(IsFocused);
+        }
+
+        internal void SetWallpaperFrameRate(int? rate)
+        {
+            wallpaperFrameRate = rate;
+            ApplyFramePacing();
+        }
+
+        private void ApplyFramePacing()
+        {
+            // A desktop v-sync interval overrides targetFrameRate. Disable it while throttling.
+            QualitySettings.vSyncCount = !wallpaperFrameRate.HasValue && IsFocused && verticalSync ? 1 : 0;
+            Application.targetFrameRate = wallpaperFrameRate ?? (IsFocused ? focusedFrameRate : unfocusedFrameRate);
         }
     }
 }

@@ -32,6 +32,22 @@ namespace PGRDesktop.Tests
         }
 
         [Test]
+        public void ReturningFromWallpaperPlaysUnattendedOnceEvenAfterFreshInput()
+        {
+            Tick(0);
+            triggers.Click(1);
+            triggers.WakeFromWallpaper();
+            Tick(2, focused: false);
+            CollectionAssert.AreEqual(new[] { LobbyActions.Enter }, played);
+            canPlay = false;
+            Tick(3);
+            canPlay = true;
+            Tick(4);
+            Tick(5);
+            CollectionAssert.AreEqual(new[] { LobbyActions.Enter, LobbyActions.Unattended }, played);
+        }
+
+        [Test]
         public void SingleClickWaitsAndThreeClicksTakePriority()
         {
             Tick(0);
@@ -61,6 +77,22 @@ namespace PGRDesktop.Tests
             CollectionAssert.AreEqual(new[] { LobbyActions.Board3 }, played);
         }
 
+        [TestCase("BoardAct0204")]
+        [TestCase("BoardAct0205")]
+        public void SingleClickCanPlayAnAvailableDawnBoardAction(string action)
+        {
+            var available = false;
+            triggers = new LobbyActionTriggers(state => available && state == action, Record, () => 0.1f);
+            Tick(0);
+            triggers.Click(1);
+            Tick(1.6);
+            Assert.IsEmpty(played);
+            available = true;
+            triggers.Click(2);
+            Tick(2.6);
+            CollectionAssert.AreEqual(new[] { action }, played);
+        }
+
         [Test]
         public void ShakeNeedsDirectionChangesWhileHeldAndConsumesTheClick()
         {
@@ -76,6 +108,33 @@ namespace PGRDesktop.Tests
             triggers.Click(1.6);
             Tick(2.3);
             CollectionAssert.AreEqual(new[] { LobbyActions.Enter, LobbyActions.Shake }, played);
+        }
+
+        [Test]
+        public void AClickFollowedByAHeldDragCannotStartABoardActionMidGesture()
+        {
+            Tick(0);
+            triggers.Click(1);
+            triggers.Press(1.45, Vector2.zero);
+            Tick(1.56);
+            triggers.Drag(1.6, Vector2.right * 0.05f);
+            Tick(1.65);
+            triggers.Drag(1.7, Vector2.zero);
+            triggers.Drag(1.8, Vector2.right * 0.05f);
+            triggers.Release();
+            triggers.Click(1.9);
+            Tick(2.5);
+            CollectionAssert.AreEqual(new[] { LobbyActions.Enter, LobbyActions.Shake }, played);
+        }
+
+        [Test]
+        public void InputDuringFirstSecondAfterCloseCancelsIdleAction()
+        {
+            Tick(0);
+            Tick(10, closed: true);
+            Tick(10.5);
+            Tick(50.5, idle: 40);
+            CollectionAssert.AreEqual(new[] { LobbyActions.Enter }, played);
         }
 
         [Test]
@@ -169,6 +228,39 @@ namespace PGRDesktop.Tests
             canPlay = true;
             Tick(1902);
             CollectionAssert.AreEqual(new[] { LobbyActions.Enter, LobbyActions.ExternalActivity }, played);
+        }
+
+        [Test]
+        public void AlphaKeepsDesktopEventAndSourceStateSeparate()
+        {
+            var holder = new GameObject("AlphaBindingTest");
+            try
+            {
+                var performance = holder.AddComponent<LobbyPerformance>();
+                performance.Configure(new[]
+                {
+                    new LobbyPerformance.ActionBinding
+                    {
+                        Event = LobbyActions.ExternalActivity, State = LobbyActions.AfterAppClose
+                    },
+                    new LobbyPerformance.ActionBinding
+                    {
+                        Event = LobbyActions.AfterAppClose, State = LobbyActions.ExternalActivity
+                    }
+                });
+                Assert.AreEqual(LobbyActions.AfterAppClose,
+                    performance.ResolveEvent(LobbyActions.ExternalActivity));
+                Assert.AreEqual(LobbyActions.ExternalActivity,
+                    performance.ResolveEvent(LobbyActions.AfterAppClose));
+                Assert.AreEqual(LobbyActions.AfterAppClose,
+                    performance.FindState(LobbyActions.AfterAppClose)?.State);
+                Assert.AreEqual(LobbyActions.ExternalActivity,
+                    performance.FindState(LobbyActions.ExternalActivity)?.State);
+            }
+            finally
+            {
+                Object.DestroyImmediate(holder);
+            }
         }
 
         private bool Record(string state, bool interrupt)

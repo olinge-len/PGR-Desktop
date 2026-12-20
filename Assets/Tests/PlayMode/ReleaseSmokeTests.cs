@@ -8,6 +8,7 @@ using PGRDesktop.Shortcuts;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
+using UnityEngine.UI;
 
 namespace PGRDesktop.Tests
 {
@@ -162,6 +163,67 @@ namespace PGRDesktop.Tests
             }
 
             Assert.IsFalse(ui.HandleEscape(), "没有打开的面板时应返回 false");
+        }
+
+        [UnityTest]
+        public IEnumerator DisplaySettings_SaveAppliesVSyncAndFrameRateAcrossFocusChanges()
+        {
+            yield return LoadHome();
+            var ui = HomeUIController.Instance;
+            ui.OpenInternalPage(InternalPage.Settings);
+            var desktopSettings = ui.DesktopSettings;
+            var pacing = Object.FindObjectOfType<FocusPowerController>();
+            Assert.IsNotNull(pacing);
+            var originalFocus = pacing.IsFocused;
+            var originalStore = desktopSettings.StoreFactory;
+            var originalSettings = originalStore().Load();
+            var path = Path.Combine(Path.GetTempPath(), "pgr-display-" + System.Guid.NewGuid().ToString("N") + ".json");
+            var store = new SettingsStore(path);
+            desktopSettings.StoreFactory = () => store;
+            try
+            {
+                pacing.SetFocused(true);
+                ui.OpenInternalPage(InternalPage.Settings);
+                var sheet = ui.CanvasRoot.Find("DesktopSettings/SettingsSheet");
+                var vSync = sheet.Find("VerticalSync").GetComponent<Button>();
+                var rate = sheet.Find("FrameRate144").GetComponent<Button>();
+                Assert.IsFalse(rate.interactable);
+                vSync.onClick.Invoke();
+                Assert.IsTrue(rate.interactable);
+                rate.onClick.Invoke();
+                desktopSettings.SaveButton.onClick.Invoke();
+                Assert.AreEqual(144, store.Load().FrameRateLimit);
+                Assert.IsFalse(store.Load().VerticalSync);
+                Assert.AreEqual(0, QualitySettings.vSyncCount);
+                Assert.AreEqual(144, Application.targetFrameRate);
+
+                desktopSettings.Close();
+                ui.OpenInternalPage(InternalPage.Settings);
+                Assert.IsTrue(rate.interactable);
+                vSync.onClick.Invoke();
+                Assert.IsFalse(rate.interactable);
+                desktopSettings.SaveButton.onClick.Invoke();
+                Assert.IsTrue(store.Load().VerticalSync);
+                Assert.AreEqual(144, store.Load().FrameRateLimit);
+                Assert.AreEqual(1, QualitySettings.vSyncCount);
+
+                pacing.SetFocused(false);
+                Assert.AreEqual(0, QualitySettings.vSyncCount);
+                Assert.AreEqual(pacing.UnfocusedFrameRate, Application.targetFrameRate);
+                pacing.SetFocused(true);
+                Assert.AreEqual(1, QualitySettings.vSyncCount);
+                Assert.AreEqual(144, Application.targetFrameRate);
+            }
+            finally
+            {
+                desktopSettings.Close();
+                desktopSettings.StoreFactory = originalStore;
+                RuntimeSettings.ApplyAudio(originalSettings);
+                AppShell.ApplyDisplaySettings(originalSettings);
+                pacing.SetFocused(originalFocus);
+                File.Delete(path);
+                File.Delete(store.BackupPath);
+            }
         }
 
         [UnityTest]

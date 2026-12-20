@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using PGRDesktop.App;
+using PGRDesktop.Characters;
 using PGRDesktop.Settings;
 using UnityEngine;
 using UnityEngine.UI;
@@ -21,11 +22,19 @@ namespace PGRDesktop.Home
         private Image settingsBackdrop;
         private Text displayMode;
         private Text resolution;
+        private Text verticalSyncLabel;
+        private Text frameRateHint;
+        private (Button Button, Text Label)[] frameRateButtons;
         private Text desktopLayout;
         private Button nativeDockSettings;
         private Text returnHotkey;
         private Text volume;
         private Text mute;
+        private Text voiceLanguageLabel;
+        private Text voiceAvailability;
+        private Text subtitleLabel;
+        private LobbyVoiceLanguage voiceLanguage;
+        private bool showLobbySubtitles;
         private Text message;
         private Button startupButton;
         private Text startupState;
@@ -34,9 +43,12 @@ namespace PGRDesktop.Home
         private int resolutionIndex;
         private float savedAudio;
         private bool fullScreen;
+        private bool verticalSync;
+        private int frameRateLimit;
         private bool muted;
         private bool miniDockEnabled;
         private bool savedMiniDockEnabled;
+        private DesktopUiMode uiMode;
 
         public bool IsOpen => root != null && root.gameObject.activeSelf;
         public Button CloseButton { get; private set; }
@@ -50,7 +62,8 @@ namespace PGRDesktop.Home
         internal Func<SettingsStore> StoreFactory { get; set; }
         internal StagePostFx StageGrading { get; set; }
         public event Action Closed;
-        internal event Action<bool> LayoutSaved;
+        internal event Action<DesktopUiMode> LayoutSaved;
+        internal event Action<UserSettings> VoiceSettingsSaved;
         internal event Action NativeDockSettingsRequested;
         internal event Action<LauncherAppearance> LauncherAppearanceChanged;
         internal event Action<bool> LauncherPreviewChanged;
@@ -61,7 +74,7 @@ namespace PGRDesktop.Home
             settingsBackdrop = root.gameObject.AddComponent<Image>();
             var center = new Vector2(0.5f, 0.5f);
             var sheet = settingsSheet = HomeUIController.CreateRect("SettingsSheet", root, center, center, center,
-                Vector2.zero, new Vector2(632f, 521f));
+                Vector2.zero, new Vector2(632f, 716f));
             HomeUIController.AddFrame(sheet, mirror: true);
             var title = Label(sheet, "桌面设置", 30, 27f, 12f, 215f, 41f);
             title.fontStyle = FontStyle.Bold;
@@ -75,6 +88,7 @@ namespace PGRDesktop.Home
             HomeUIController.AddDivider(sheet, 28f, 73f, 576f, 1f);
 
             Label(sheet, "显示", 19, 28f, 85f, 100f, 32f).color = HomeUIController.Accent;
+            CreateButton(sheet, "OpenIdleWallpaper", "待机壁纸", 420f, 79f, 184f, OpenIdleWallpaperPage);
             Label(sheet, "窗口模式", 21, 28f, 124f, 300f, 42f);
             ModeButton = CreateButton(sheet, "WindowMode", "", 420f, 124f, 184f, ToggleFullScreen);
             displayMode = ModeButton.GetComponentInChildren<Text>();
@@ -82,37 +96,62 @@ namespace PGRDesktop.Home
             ResolutionButton = CreateButton(sheet, "Resolution", "", 420f, 175f, 184f, CycleResolution);
             resolution = ResolutionButton.GetComponentInChildren<Text>();
             HomeUIController.AddIcon((RectTransform)ResolutionButton.transform, "Next", "right", 156f, 12f, 18f, HomeUIController.TextMuted);
-            Label(sheet, "桌面布局", 21, 28f, 222f, 140f, 30f);
-            returnHotkey = Label(sheet, "Ctrl + Alt + P 返回桌面", 15, 28f, 251f, 198f, 21f);
+            Label(sheet, "垂直同步", 21, 28f, 224f, 300f, 42f);
+            verticalSyncLabel = CreateButton(sheet, "VerticalSync", "", 420f, 224f, 184f, ToggleVerticalSync)
+                .GetComponentInChildren<Text>();
+            Label(sheet, "帧率上限", 21, 28f, 268f, 160f, 26f);
+            frameRateHint = Label(sheet, "", 14, 28f, 293f, 160f, 19f);
+            frameRateHint.color = HomeUIController.TextMuted;
+            frameRateButtons = new (Button, Text)[UserSettings.FrameRateOptions.Count];
+            for (var index = 0; index < frameRateButtons.Length; index++)
+            {
+                var rate = UserSettings.FrameRateOptions[index];
+                var button = CreateButton(sheet, "FrameRate" + rate, rate.ToString(), 186f + index * 60f, 270f, 58f,
+                    () => SelectFrameRate(rate));
+                frameRateButtons[index] = (button, button.GetComponentInChildren<Text>());
+            }
+            Label(sheet, "桌面布局", 21, 28f, 318f, 140f, 30f);
+            returnHotkey = Label(sheet, "Ctrl + Alt + P 返回桌面", 15, 28f, 347f, 198f, 21f);
             returnHotkey.color = HomeUIController.TextMuted;
-            nativeDockSettings = CreateButton(sheet, "OpenMiniDockSettings", "MiniDock 设置", 242f, 226f, 162f,
+            nativeDockSettings = CreateButton(sheet, "OpenMiniDockSettings", "MiniDock 设置", 242f, 322f, 162f,
                 () => NativeDockSettingsRequested?.Invoke());
-            LayoutButton = CreateButton(sheet, "DesktopLayout", "", 420f, 226f, 184f, ToggleDesktopLayout);
+            LayoutButton = CreateButton(sheet, "DesktopLayout", "", 420f, 322f, 184f, CycleDesktopLayout);
             desktopLayout = LayoutButton.GetComponentInChildren<Text>();
             HomeUIController.AddIcon((RectTransform)LayoutButton.transform, "Next", "right", 156f, 12f, 18f, HomeUIController.TextMuted);
-            HomeUIController.AddDivider(sheet, 28f, 284f, 576f, 1f);
+            HomeUIController.AddDivider(sheet, 28f, 380f, 576f, 1f);
 
-            Label(sheet, "声音", 19, 28f, 297f, 100f, 32f).color = HomeUIController.Accent;
-            Label(sheet, "音量", 21, 28f, 335f, 110f, 42f);
-            volume = Label(sheet, "", 19, 399f, 335f, 70f, 42f);
+            Label(sheet, "声音", 19, 28f, 393f, 100f, 32f).color = HomeUIController.Accent;
+            Label(sheet, "音量", 21, 28f, 431f, 110f, 42f);
+            volume = Label(sheet, "", 19, 399f, 431f, 70f, 42f);
             volume.alignment = TextAnchor.MiddleRight;
-            MuteButton = CreateButton(sheet, "Mute", "", 484f, 335f, 120f, ToggleMute);
+            MuteButton = CreateButton(sheet, "Mute", "", 484f, 431f, 120f, ToggleMute);
             mute = MuteButton.GetComponentInChildren<Text>();
-            CreateVolumeSlider(sheet);
+            CreateVolumeSlider(sheet, 431f);
 
-            HomeUIController.AddDivider(sheet, 28f, 389f, 576f, 1f);
-            Label(sheet, "开机自启动", 21, 28f, 397f, 190f, 27f);
-            Label(sheet, "登录 Windows 后自动打开 · 切换即时生效", 15, 28f, 423f, 380f, 23f).color = HomeUIController.TextMuted;
-            startupButton = CreateButton(sheet, "StartupToggle", "", 420f, 403f, 184f, ToggleStartup);
+            Label(sheet, "角色语音", 21, 28f, 482f, 105f, 42f);
+            voiceAvailability = Label(sheet, "可在安装包中加装语种", 15, 133f, 482f, 278f, 42f);
+            voiceAvailability.color = HomeUIController.TextMuted;
+            var voiceLanguageButton = CreateButton(sheet, "LobbyVoiceLanguage", "", 420f, 482f, 184f, CycleVoiceLanguage);
+            voiceLanguageLabel = voiceLanguageButton.GetComponentInChildren<Text>();
+            HomeUIController.AddIcon((RectTransform)voiceLanguageButton.transform, "Next", "right", 156f, 12f, 18f, HomeUIController.TextMuted);
+            Label(sheet, "角色字幕", 21, 28f, 533f, 280f, 42f);
+            subtitleLabel = CreateButton(sheet, "LobbySubtitles", "", 420f, 533f, 184f, ToggleSubtitles)
+                .GetComponentInChildren<Text>();
+
+            HomeUIController.AddDivider(sheet, 28f, 587f, 576f, 1f);
+            Label(sheet, "开机自启动", 21, 28f, 593f, 190f, 27f);
+            Label(sheet, "登录 Windows 后自动打开 · 切换即时生效", 15, 28f, 619f, 380f, 23f).color = HomeUIController.TextMuted;
+            startupButton = CreateButton(sheet, "StartupToggle", "", 420f, 599f, 184f, ToggleStartup);
             startupState = startupButton.GetComponentInChildren<Text>();
 
-            var quit = CreateButton(sheet, "QuitDesktop", "退出桌面", 28f, 463f, 132f, () => AppShell.Instance?.Quit());
+            var quit = CreateButton(sheet, "QuitDesktop", "退出桌面", 28f, 658f, 132f, () => AppShell.Instance?.Quit());
             quit.GetComponentInChildren<Text>().color = new Color32(242, 183, 184, 255);
-            message = Label(sheet, "", 17, 174f, 463f, 296f, 42f);
+            message = Label(sheet, "", 17, 174f, 658f, 296f, 42f);
             message.color = HomeUIController.Accent;
-            SaveButton = CreateButton(sheet, "SaveSettings", "保存", 484f, 463f, 120f, Save, primary: true);
+            SaveButton = CreateButton(sheet, "SaveSettings", "保存", 484f, 658f, 120f, Save, primary: true);
             BuildFilterPage();
             BuildLauncherAppearancePage();
+            BuildIdleWallpaperPage();
             ShowFilterPage(false);
             root.gameObject.SetActive(false);
         }
@@ -121,8 +160,13 @@ namespace PGRDesktop.Home
         {
             var settings = StoreFactory().Load();
             fullScreen = settings.FullScreen;
-            miniDockEnabled = savedMiniDockEnabled = settings.MiniDockEnabled;
+            verticalSync = settings.VerticalSync;
+            frameRateLimit = settings.FrameRateLimit;
+            uiMode = settings.UiMode;
+            miniDockEnabled = savedMiniDockEnabled = uiMode == DesktopUiMode.MiniDock;
             muted = settings.Muted;
+            voiceLanguage = settings.VoiceLanguage;
+            showLobbySubtitles = settings.ShowLobbySubtitles;
             savedAudio = settings.Muted ? 0f : settings.AudioVolume;
             volumeSlider.SetValueWithoutNotify(Mathf.RoundToInt(settings.AudioVolume * 100f));
             var selected = new Vector2Int(settings.Width, settings.Height);
@@ -153,6 +197,8 @@ namespace PGRDesktop.Home
                 SetFilterDraft(savedFilter);
                 if (launcherAppearanceSheet.gameObject.activeSelf)
                     CloseLauncherAppearance();
+                if (wallpaperSheet.gameObject.activeSelf)
+                    CloseIdleWallpaperPage();
                 root.gameObject.SetActive(false);
                 Closed?.Invoke();
             }
@@ -165,17 +211,23 @@ namespace PGRDesktop.Home
                 var store = StoreFactory();
                 var settings = store.Load();
                 settings.FullScreen = fullScreen;
+                settings.VerticalSync = verticalSync;
+                settings.FrameRateLimit = frameRateLimit;
                 settings.Width = Resolution.x;
                 settings.Height = Resolution.y;
                 settings.AudioVolume = volumeSlider.value / 100f;
                 settings.Muted = muted;
-                settings.MiniDockEnabled = miniDockEnabled;
+                settings.UiMode = uiMode;
+                settings.MiniDockEnabled = uiMode == DesktopUiMode.MiniDock;
+                settings.VoiceLanguage = voiceLanguage;
+                settings.ShowLobbySubtitles = showLobbySubtitles;
                 store.Save(settings);
+                VoiceSettingsSaved?.Invoke(settings);
                 savedMiniDockEnabled = miniDockEnabled;
                 RuntimeSettings.ApplyAudio(settings);
                 savedAudio = AudioListener.volume;
                 AppShell.ApplyDisplaySettings(settings);
-                LayoutSaved?.Invoke(miniDockEnabled);
+                LayoutSaved?.Invoke(uiMode);
                 RefreshLabels();
                 message.text = "已保存";
             }
@@ -198,16 +250,80 @@ namespace PGRDesktop.Home
             RefreshLabels();
         }
 
-        private void ToggleDesktopLayout()
+        private void ToggleVerticalSync()
         {
-            miniDockEnabled = !miniDockEnabled;
+            verticalSync = !verticalSync;
             RefreshLabels();
+        }
+
+        private void SelectFrameRate(int rate)
+        {
+            if (verticalSync)
+                return;
+
+            frameRateLimit = rate;
+            RefreshLabels();
+        }
+
+        private void CycleDesktopLayout()
+        {
+            var nextMode = NextAvailableDesktopUiMode(uiMode);
+            if (nextMode == uiMode)
+            {
+                message.text = "安装包中没有其他桌面 UI 组件";
+                return;
+            }
+            uiMode = nextMode;
+            miniDockEnabled = uiMode == DesktopUiMode.MiniDock;
+            RefreshLabels();
+        }
+
+        private static DesktopUiMode NextAvailableDesktopUiMode(DesktopUiMode current)
+        {
+            var candidates = new[] { DesktopUiMode.Native, DesktopUiMode.MiniDock, DesktopUiMode.PgrPanel };
+            for (var offset = 1; offset <= candidates.Length; offset++)
+            {
+                var candidate = candidates[(Array.IndexOf(candidates, current) + offset) % candidates.Length];
+                if (DesktopUiModeAvailable(candidate))
+                    return candidate;
+            }
+            return current;
+        }
+
+        private static bool DesktopUiModeAvailable(DesktopUiMode mode)
+        {
+#if UNITY_EDITOR
+            return true;
+#else
+            if (mode == DesktopUiMode.Native)
+                return true;
+            return mode == DesktopUiMode.MiniDock
+                ? WindowsMiniDock.IsInstalled
+                : WindowsPgrPanel.IsInstalled;
+#endif
         }
 
         private void ToggleMute()
         {
             muted = !muted;
             PreviewAudio();
+        }
+
+        private void CycleVoiceLanguage()
+        {
+            voiceLanguage = voiceLanguage switch
+            {
+                LobbyVoiceLanguage.Mandarin => LobbyVoiceLanguage.Japanese,
+                LobbyVoiceLanguage.Japanese => LobbyVoiceLanguage.Cantonese,
+                _ => LobbyVoiceLanguage.Mandarin
+            };
+            RefreshLabels();
+        }
+
+        private void ToggleSubtitles()
+        {
+            showLobbySubtitles = !showLobbySubtitles;
+            RefreshLabels();
         }
 
         private void RefreshStartupState()
@@ -265,18 +381,51 @@ namespace PGRDesktop.Home
         {
             displayMode.text = fullScreen ? "全屏" : "窗口";
             resolution.text = Resolution.x + " × " + Resolution.y;
-            desktopLayout.text = miniDockEnabled ? "MiniDock" : "经典布局";
+            verticalSyncLabel.text = verticalSync ? "已开启" : "已关闭";
+            verticalSyncLabel.color = verticalSync ? HomeUIController.Accent : HomeUIController.TextLight;
+            frameRateHint.text = verticalSync ? "随屏幕刷新率同步" : "FPS · 前台运行";
+            for (var index = 0; index < frameRateButtons.Length; index++)
+            {
+                var (button, label) = frameRateButtons[index];
+                var selected = UserSettings.FrameRateOptions[index] == frameRateLimit;
+                button.interactable = !verticalSync;
+                var colors = button.colors;
+                colors.normalColor = selected ? new Color32(39, 91, 104, 238) : HomeUIController.SelectedSurface;
+                colors.disabledColor = selected ? new Color32(44, 67, 78, 192) : new Color32(30, 45, 53, 150);
+                button.colors = colors;
+                label.color = verticalSync ? HomeUIController.TextMuted : selected ? HomeUIController.Accent : HomeUIController.TextLight;
+            }
+            desktopLayout.text = uiMode switch
+            {
+                DesktopUiMode.MiniDock => "MiniDock",
+                DesktopUiMode.PgrPanel => "PGR Panel",
+                _ => "经典布局"
+            };
             returnHotkey.gameObject.SetActive(miniDockEnabled);
             nativeDockSettings.gameObject.SetActive(miniDockEnabled);
             nativeDockSettings.interactable = savedMiniDockEnabled;
             volume.text = Mathf.RoundToInt(volumeSlider.value) + "%";
             mute.text = muted ? "取消静音" : "静音";
+            voiceLanguageLabel.text = voiceLanguage switch
+            {
+                LobbyVoiceLanguage.Japanese => "日语",
+                LobbyVoiceLanguage.Cantonese => "粤语",
+                _ => "普通话"
+            };
+            var voiceInstalled = CharacterPacks.HasVoiceLanguage(voiceLanguage);
+            if (!voiceInstalled)
+                voiceLanguageLabel.text += " · 未安装";
+            voiceLanguageLabel.color = voiceInstalled ? HomeUIController.TextLight : HomeUIController.TextMuted;
+            voiceAvailability.gameObject.SetActive(!CharacterPacks.HasVoiceLanguage(LobbyVoiceLanguage.Japanese) ||
+                !CharacterPacks.HasVoiceLanguage(LobbyVoiceLanguage.Cantonese));
+            subtitleLabel.text = showLobbySubtitles ? "已开启" : "已关闭";
+            subtitleLabel.color = showLobbySubtitles ? HomeUIController.Accent : HomeUIController.TextLight;
             message.text = string.Empty;
         }
 
-        private void CreateVolumeSlider(RectTransform sheet)
+        private void CreateVolumeSlider(RectTransform sheet, float y)
         {
-            var sliderRect = HomeUIController.LauncherRect(sheet, "VolumeSlider", 124f, 335f, 260f, 42f);
+            var sliderRect = HomeUIController.LauncherRect(sheet, "VolumeSlider", 124f, y, 260f, 42f);
             sliderRect.gameObject.AddComponent<Image>().color = Color.clear;
             var track = HomeUIController.LauncherRect(sliderRect, "Track", 8f, 19f, 244f, 5f);
             HomeUIController.AddLauncherEdge(track, 3f, new Color32(112, 157, 174, 105), Color.clear, false);

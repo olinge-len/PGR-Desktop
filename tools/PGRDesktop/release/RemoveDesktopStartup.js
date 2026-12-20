@@ -1,6 +1,6 @@
 function RemoveDesktopStartup() {
     var shell = new ActiveXObject("WScript.Shell");
-    var entry = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\PGR Desktop Community";
+    var entry = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\PGR Desktop";
     var expected = '"' + Session.Property("INSTALLFOLDER") + 'PGRDesktop.exe"';
     try {
         if (String(shell.RegRead(entry)).toLowerCase() === expected.toLowerCase()) {

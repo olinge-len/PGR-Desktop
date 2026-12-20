@@ -8,12 +8,14 @@ namespace PGRDesktop.Characters
         public readonly bool LobbyFocused;
         public readonly double IdleSeconds;
         public readonly bool AppClosed;
+        public readonly bool ExternalAppFocused;
 
-        public DesktopActivity(bool lobbyFocused, double idleSeconds, bool appClosed = false)
+        public DesktopActivity(bool lobbyFocused, double idleSeconds, bool appClosed = false, bool externalAppFocused = false)
         {
             LobbyFocused = lobbyFocused;
             IdleSeconds = idleSeconds;
             AppClosed = appClosed;
+            ExternalAppFocused = externalAppFocused;
         }
     }
 
@@ -29,13 +31,18 @@ namespace PGRDesktop.Characters
         private const double GestureWindow = 0.9;
         private const double MinimumHold = 0.16;
         private const float SwingDistance = 0.015f;
-        private static readonly string[] BoardStates = { LobbyActions.Board1, LobbyActions.Board2, LobbyActions.Board3 };
+        private static readonly string[] BoardStates =
+        {
+            LobbyActions.Board1, LobbyActions.Board2, LobbyActions.Board3,
+            LobbyActions.DawnBoardAction, LobbyActions.DawnWeddingBoardAction
+        };
 
         private readonly Func<string, bool> hasAction;
         private readonly Func<string, bool, bool> play;
         private readonly Func<float> random;
         private bool entered;
         private bool unattendedPlayed;
+        private bool unattendedAfterWallpaper;
         private double activeUseSeconds;
         private double startedAt = double.PositiveInfinity;
         private double lastTickAt;
@@ -80,7 +87,7 @@ namespace PGRDesktop.Characters
                 lastInputAt = inputAt;
                 unattendedPlayed = false;
             }
-            if (lastInputAt > closedAt + 1)
+            if (lastInputAt > closedAt)
             {
                 closedAt = double.PositiveInfinity;
             }
@@ -100,14 +107,26 @@ namespace PGRDesktop.Characters
                 }
             }
 
+            if (holding)
+                return;
             if (clickCount > 0 && now - firstClickAt >= ClickWindow)
             {
                 clickCount = 0;
                 PlayRandomBoardAction();
                 return;
             }
-            if (holding || clickCount > 0)
+            if (clickCount > 0)
             {
+                return;
+            }
+
+            if (unattendedAfterWallpaper)
+            {
+                if (activity.LobbyFocused && Complete(LobbyActions.Unattended))
+                {
+                    unattendedAfterWallpaper = false;
+                    unattendedPlayed = true;
+                }
                 return;
             }
 
@@ -205,6 +224,7 @@ namespace PGRDesktop.Characters
                 return;
             }
             pointerMoved = true;
+            clickCount = 0;
 
             if (now - lastSwingAt > GestureWindow)
             {
@@ -222,12 +242,17 @@ namespace PGRDesktop.Characters
             if (turns >= 2 && now - pressedAt >= MinimumHold && hasAction(LobbyActions.Shake) &&
                 play(LobbyActions.Shake, true))
             {
-                clickCount = 0;
                 dragConsumed = true;
             }
         }
 
         public void Release() => holding = false;
+
+        internal void WakeFromWallpaper()
+        {
+            CancelPointer();
+            unattendedAfterWallpaper = true;
+        }
 
         public void CancelPointer()
         {

@@ -6,13 +6,27 @@ namespace PGRDesktop.Characters
     public sealed class LobbyPerformance : MonoBehaviour
     {
         [Serializable]
+        public sealed class EffectBinding
+        {
+            public GameObject Prefab;
+            public string Mount;
+            public AnimationClip Motion;
+        }
+
+        [Serializable]
         public sealed class ActionBinding
         {
             public string Event, State, Label, Mount;
             public AudioClip Voice;
             public GameObject Effect;
             public AnimationClip EffectMotion;
+            public EffectBinding[] AdditionalEffects;
             public TextAsset CameraTrack;
+            public string RequiredSceneId;
+            public WeddingCinematic Wedding;
+
+            internal bool AllowsScene(string sceneId) =>
+                string.IsNullOrEmpty(RequiredSceneId) || string.Equals(RequiredSceneId, sceneId, StringComparison.Ordinal);
         }
 
         [SerializeField] private ActionBinding[] actions = Array.Empty<ActionBinding>();

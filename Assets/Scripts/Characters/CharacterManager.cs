@@ -14,12 +14,42 @@ namespace PGRDesktop.Characters
             Animator = root != null ? root.GetComponentInChildren<Animator>() : null;
             if (characterId == LobbyActions.PyroathCharacterId && Animator != null)
             {
-                if (skinId != LobbyActions.PyroathRadianceSkinId &&
+                if (skinId != LobbyActions.PyroathRadianceSkinId && skinId != LobbyActions.PyroathDawnSkinId &&
                     !Animator.TryGetComponent<PyroathChestMotion>(out _))
                     Animator.gameObject.AddComponent<PyroathChestMotion>();
-                var face = Animator.GetComponentInChildren<FaceLightingBasis>();
-                if (face != null && !face.TryGetComponent<FringeShadow>(out _))
-                    face.gameObject.AddComponent<FringeShadow>();
+            }
+            if (Animator != null)
+            {
+                switch (characterId)
+                {
+                    case LobbyActions.PyroathCharacterId:
+                        FaceLightingBasis.SoftenPortrait(Animator.transform, new Vector4(0.72f, 0.48f, 0.08f, 0.28f));
+                        FringeShadow.Attach(Animator.transform, 0.26f,
+                            new Vector4(0.004f, 0.019f, 0.082f, 0.15f), new Vector4(0.61f, 1f, 1.03f, 0f));
+                        break;
+                    case "selena-pianissimo":
+                        FaceLightingBasis.SoftenPortrait(Animator.transform, new Vector4(0.88f, 0.60f, 0.09f, 0.30f));
+                        FringeShadow.Attach(Animator.transform, 0.19f,
+                            new Vector4(0.004f, 0.022f, 0.069f, 0.13f), new Vector4(0.76f, 1f, 0.91f, 0f));
+                        break;
+                    case LobbyActions.LivJimengCharacterId:
+                        if (!Animator.TryGetComponent<PyroathChestMotion>(out _))
+                            Animator.gameObject.AddComponent<PyroathChestMotion>();
+                        FaceLightingBasis.SoftenPortrait(Animator.transform, new Vector4(0.46f, 0.24f, 0.10f, 0f));
+                        FringeShadow.Attach(Animator.transform, 0.15f,
+                            new Vector4(0.005f, 0.023f, 0.086f, 0.16f), new Vector4(0.56f, 1f, 0.94f, 0f));
+                        break;
+                    case "alpha-nimian":
+                        if (!Animator.TryGetComponent<AlphaBeltClearance>(out _))
+                            Animator.gameObject.AddComponent<AlphaBeltClearance>();
+                        if (!Animator.TryGetComponent<PyroathChestMotion>(out _))
+                            Animator.gameObject.AddComponent<PyroathChestMotion>();
+                        FaceLightingBasis.SoftenPortrait(Animator.transform,
+                            new Vector4(0.86f, 0.58f, 0.09f, 0.30f));
+                        FringeShadow.Attach(Animator.transform, 0.18f,
+                            new Vector4(0.004f, 0.022f, 0.069f, 0.13f), new Vector4(0.76f, 1f, 0.93f, 0f));
+                        break;
+                }
             }
             HitCollider = root != null ? root.GetComponentInChildren<Collider>() : null;
         }

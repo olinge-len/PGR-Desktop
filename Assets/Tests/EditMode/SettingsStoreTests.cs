@@ -56,6 +56,28 @@ namespace PGRDesktop.Tests
         }
 
         [Test]
+        public void FramePacing_MigratesLegacySettingsAndRememberedLimitSurvivesReload()
+        {
+            File.WriteAllText(filePath, "{\"Version\":3,\"AudioVolume\":0.6}");
+            var store = new SettingsStore(filePath);
+            var settings = store.Load();
+            Assert.IsTrue(settings.VerticalSync);
+            Assert.AreEqual(60, settings.FrameRateLimit);
+
+            settings.VerticalSync = false;
+            settings.FrameRateLimit = 144;
+            store.Save(settings);
+            settings = store.Load();
+            Assert.IsFalse(settings.VerticalSync);
+            Assert.AreEqual(144, settings.FrameRateLimit);
+            Assert.AreEqual(0.6f, settings.AudioVolume, 0.0001f);
+
+            settings.FrameRateLimit = 1000;
+            store.Save(settings);
+            Assert.AreEqual(60, store.Load().FrameRateLimit);
+        }
+
+        [Test]
         public void DesktopFilter_OlderSettingsAreNeutralAndSavedValuesAreClamped()
         {
             File.WriteAllText(filePath, "{\"Version\":3,\"AudioVolume\":0.6}");

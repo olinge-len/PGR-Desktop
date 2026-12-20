@@ -1,0 +1,37 @@
+diff --git a/electron/main.cjs b/electron/main.cjs
+--- a/electron/main.cjs
++++ b/electron/main.cjs
+@@ -49,6 +49,7 @@ function saveConfig() {
+ 
+ const config = readConfig();
+ // PGR Desktop reparents this BrowserWindow into Unity's desktop HWND.
++// PGR Desktop embedded host integration v2.
+ const PGR_DESKTOP_HOST = process.env.PGR_DESKTOP_HOST === "1" || process.argv.includes("--pgr-desktop-host");
+ // 界面置顶 / 开机自启：存在用户 config 的 prefs 里
+ const P = { topmost: false, autoLaunch: false, mistouch: false, mistouchMode: "hover", ...(config.prefs || {}) };
+@@ -465,7 +466,7 @@ function stopDrag() {
+ }
+ 
+ ipcMain.on("pgr:drag-start", () => {
+-  if (!win) return;
++  if (!win || PGR_DESKTOP_HOST) return;
+   // 位置锁定：允许点击，但不允许挪位置
+   if (W.locked) return;
+   // 设置/按钮面板打开时不许拖窗口，否则点输入框会带着整块面板跑
+@@ -493,6 +494,7 @@ ipcMain.on("pgr:drag-start", () => {
+ });
+ 
+ ipcMain.on("pgr:drag-end", () => {
++  if (PGR_DESKTOP_HOST) return;
+   stopDrag();
+   setTimeout(savePos, 0);
+   if (!win || win.isDestroyed()) return;
+@@ -540,7 +542,7 @@ function applyZoom(z) {
+ 
+ /* 渲染层量完内容包围盒后，让窗口按它调整；只增不减，避免来回抖 */
+ ipcMain.on("pgr:fit", (_e, w, h) => {
+-  if (!win || win.isDestroyed() || modalOpen) return;
++  if (PGR_DESKTOP_HOST || !win || win.isDestroyed() || modalOpen) return;
+   const area = screen.getDisplayNearestPoint({ x: 0, y: 0 }).workArea;
+   const nw = Math.min(Math.ceil(Number(w) || 0), area.width);
+   const nh = Math.min(Math.ceil(Number(h) || 0), area.height);

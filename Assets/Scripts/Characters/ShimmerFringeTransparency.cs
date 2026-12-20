@@ -15,6 +15,7 @@ namespace PGRDesktop.Characters
         [SerializeField] private SkinnedMeshRenderer[] maskRenderers;
         [SerializeField] private Texture2D[] masks;
         [SerializeField] private float fadeDistance;
+        [SerializeField, Range(0f, 1f)] private float closeTextureBlend = 0.31f;
 
         private Material[] original, close;
         private Material[] maskMaterials;
@@ -23,7 +24,7 @@ namespace PGRDesktop.Characters
         private Camera attachedCamera;
 
         public void Configure(Transform headBone, SkinnedMeshRenderer hair, Material material,
-            SkinnedMeshRenderer[] renderers, Texture2D[] textures, float distance)
+            SkinnedMeshRenderer[] renderers, Texture2D[] textures, float distance, float textureBlend = 0.31f)
         {
             head = headBone;
             fringe = hair;
@@ -31,6 +32,7 @@ namespace PGRDesktop.Characters
             maskRenderers = renderers;
             masks = textures;
             fadeDistance = distance;
+            closeTextureBlend = textureBlend;
         }
 
         private void OnEnable()
@@ -73,7 +75,7 @@ namespace PGRDesktop.Characters
             var amount = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(fadeDistance, fadeDistance * 0.68f, distance));
             fringe.GetPropertyBlock(properties);
             properties.SetFloat(Transparency, amount * 0.55f);
-            properties.SetFloat(HairBlend, amount * 0.31f);
+            properties.SetFloat(HairBlend, amount * closeTextureBlend);
             fringe.SetPropertyBlock(properties);
             fringe.sharedMaterials = close;
             camera.AddCommandBuffer(CameraEvent.BeforeForwardOpaque, commands);

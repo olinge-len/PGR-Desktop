@@ -7,7 +7,12 @@ namespace PGRDesktop.Characters
     public static class LobbyActions
     {
         public const string PyroathCharacterId = "pyroath";
+        public const string LivJimengCharacterId = "liv-jimeng";
         public const string PyroathRadianceSkinId = "radiance";
+        public const string PyroathDawnSkinId = "dawn-oath";
+        public const string DawnBoardAction = "BoardAct0204";
+        public const string DawnWeddingSceneId = "dawn-wedding";
+        public const string DawnWeddingBoardAction = "BoardAct0205";
         public const string IdleState = "Idle";
         internal const string Board1 = "BoardAct0201";
         internal const string Board2 = "BoardAct0202";
